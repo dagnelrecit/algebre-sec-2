@@ -16,6 +16,20 @@ const T = {
   tab: 'eleves', f: { groupe: '', eleve: '', module: '', du: '', au: '' },
 };
 try { const v = JSON.parse(sessionStorage.getItem('alg:ens') || 'null'); if (v) { T.token = v.token; T.session = v.session; } } catch (err) { /* rien */ }
+/* Arrivée depuis le hub : jeton signé dans l'adresse (#hub=…). Les comptes, écoles, groupes et NIP se gèrent alors dans le hub. */
+const versHub = () => { if (S.HUB) location.href = S.HUB + 'enseignant.html'; };
+(() => {
+  let m; try { m = /(?:^|[#&])hub=([\w.-]+)/.exec(location.hash); } catch (err) { return; }
+  if (!m) return;
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (err) { /* ok */ }
+  try {
+    const p = JSON.parse(decodeURIComponent(escape(atob(m[1].split('.')[0].replace(/-/g, '+').replace(/_/g, '/')))));
+    if ((p.r !== 't' && p.r !== 'a') || Date.now() > p.exp) return;
+    T.token = m[1]; T.session = { role: p.r === 'a' ? 'admin' : 'enseignant', nom: p.nom || p.id, hub: true };
+    sessionStorage.setItem('alg:ens', JSON.stringify({ token: T.token, session: T.session }));
+  } catch (err) { /* jeton illisible : connexion normale */ }
+})();
+const enHub = () => !!(T.session && T.session.hub);
 
 S.initApparence(document.getElementById('btnTheme'), document.getElementById('btnLecture'));
 surveillerMisesAJour();
@@ -46,7 +60,9 @@ function majEntete() {
   const connecte = !!T.session;
   qui.hidden = !connecte; out.hidden = !connecte;
   if (connecte) qui.textContent = `${T.session.role === 'admin' ? '🛡️' : '🧑‍🏫'} ${T.session.nom}`;
+  if (connecte && enHub()) out.textContent = '← Hub';
   out.onclick = async () => {
+    if (enHub()) { sessionStorage.removeItem('alg:ens'); T.token = null; T.session = null; versHub(); return; }
     if (!S.LOCAL && T.token) { try { await apiT('logout'); } catch (err) { /* rien */ } }
     sessionStorage.removeItem('alg:ens'); T.token = null; T.session = null; vueConnexion();
   };
@@ -143,14 +159,18 @@ async function charger() {
       T.ecoles = []; T.orphelins = []; T.enseignants = [];
     } else {
       const admin = T.session.role === 'admin';
-      const [res, grp, ens] = await Promise.all([apiT('getResults', {}, 45000), apiT('listGroups'), admin ? apiT('listTeachers') : Promise.resolve(null)]);
+      const [res, grp, ens] = await Promise.all([apiT('getResults', {}, 45000), apiT('listGroups'), admin && !enHub() ? apiT('listTeachers') : Promise.resolve(null)]);
       T.lignes = (res.lignes || []).map(normaliser);
       T.groupes = grp.groupes || []; T.ecoles = grp.ecoles || []; T.orphelins = grp.orphelins || [];
       T.enseignants = ens ? ens.enseignants : (grp.enseignants || []);
     }
     vueTableau();
   } catch (err) {
-    if (/session expirée/i.test(err.message)) { sessionStorage.removeItem('alg:ens'); T.session = null; toast(err.message, 'warn'); vueConnexion(); return; }
+    if (/session expirée/i.test(err.message)) {
+      const hub = enHub(); sessionStorage.removeItem('alg:ens'); T.session = null; toast(err.message, 'warn');
+      if (hub && S.HUB) { setTimeout(versHub, 1200); return; }
+      vueConnexion(); return;
+    }
     app.innerHTML = `<div class="card"><p class="form-error">Impossible de charger les données : ${e(err.message)}</p><button class="btn btn-primary" id="re">Réessayer</button></div>`;
     app.querySelector('#re').onclick = charger;
   }
@@ -172,7 +192,7 @@ function vueTableau() {
       <div><p class="eyebrow">Espace enseignant</p><h1>Bonjour ${e(T.session.nom)}</h1></div>
       <button class="btn btn-ghost" id="btnActualiser">↻ Actualiser</button>
     </div>
-    <nav class="tabs" role="tablist">${ONGLETS.filter(([, , cond]) => !cond || (cond === 'admin' ? admin && !S.LOCAL : !S.LOCAL))
+    <nav class="tabs" role="tablist">${ONGLETS.filter(([, , cond]) => !cond || (cond === 'admin' ? admin && !S.LOCAL && !enHub() : !S.LOCAL))
       .map(([id, lib]) => { const n = id === 'enseignants' ? T.enseignants.filter((x) => x.enAttente).length : 0;
         return `<button role="tab" data-tab="${id}" aria-selected="${T.tab === id}" class="${T.tab === id ? 'active' : ''}">${lib}${n ? ` <span class="compteur">${n}</span>` : ''}</button>`; }).join('')}</nav>
     ${admin && T.tab !== 'enseignants' && T.enseignants.some((x) => x.enAttente) ? `<p class="mode-local">📨 ${T.enseignants.filter((x) => x.enAttente).length} demande(s) de compte enseignant en attente : <button class="link" id="voirDemandes">voir les demandes</button></p>` : ''}
@@ -287,8 +307,8 @@ async function ficheEleve(code, lignes) {
     const info = await apiT('studentInfo', { code });
     const p = box.querySelector('#etatCompte');
     const pr = info.progression || {};
-    p.innerHTML = `Compte : ${info.nipDefini ? '🔑 NIP défini' : '⚠️ aucun NIP (l\'élève en choisira un à sa prochaine connexion)'}${info.maj ? ` · progression mise à jour le ${fmtDate(info.maj)}` : ''}<br>⭐ Niveau ${B.niveau(pr.xp)} (${pr.xp || 0} XP) · 🔥 ${B.serieJours(pr.jours)} jour(s) de suite · 🏅 ${(pr.badges || []).length} badge(s) ${(pr.badges || []).map((id) => (B.BADGES.find((b) => b.id === id) || {}).icone || '').join(' ')} `;
-    if (info.nipDefini) {
+    p.innerHTML = `Compte : ${enHub() ? '🔗 géré par le hub' : info.nipDefini ? '🔑 NIP défini' : '⚠️ aucun NIP (l\'élève en choisira un à sa prochaine connexion)'}${info.maj ? ` · progression mise à jour le ${fmtDate(info.maj)}` : ''}<br>⭐ Niveau ${B.niveau(pr.xp)} (${pr.xp || 0} XP) · 🔥 ${B.serieJours(pr.jours)} jour(s) de suite · 🏅 ${(pr.badges || []).length} badge(s) ${(pr.badges || []).map((id) => (B.BADGES.find((b) => b.id === id) || {}).icone || '').join(' ')} `;
+    if (info.nipDefini && !enHub()) {
       const b = h('button', { class: 'btn btn-sm btn-ghost danger' }, 'Réinitialiser le NIP');
       p.appendChild(b);
       deuxClics(b, async () => { await apiT('resetStudentPin', { code }); toast('NIP réinitialisé : l\'élève en choisira un nouveau. Sa progression est conservée.', 'ok', 5000); ficheEleve(code, lignes); });
@@ -343,7 +363,8 @@ function ongletThemes() {
 function ongletGroupes() {
   const corps = document.getElementById('corps');
   const admin = T.session.role === 'admin';
-  const actives = T.ecoles.filter((x) => x.actif);
+  const hub = enHub();
+  const actives = hub ? [] : T.ecoles.filter((x) => x.actif);
   const proprios = [{ identifiant: 'admin', nom: 'Administrateur' }, ...T.enseignants.filter((x) => x.actif)];
   corps.innerHTML = `
     <form class="card form-inline" id="fGroupe">
@@ -354,15 +375,15 @@ function ongletGroupes() {
       ${admin ? `<label>Enseignant<select name="proprietaire">${proprios.map((p) => `<option value="${e(p.identifiant)}">${e(p.nom)}</option>`).join('')}</select></label>` : ''}
       <button class="btn btn-primary">Créer</button>
       <p class="muted small">Les élèves choisissent l'école dans une liste, puis entrent ce numéro et leurs initiales. Dans une école, un numéro n'appartient qu'à un seul enseignant.</p>`
-      : `<p class="mode-local">${admin ? 'Crée d\'abord une école dans l\'onglet 🏛️ Écoles.' : 'Aucune école active : demande à l\'administrateur d\'en créer une.'}</p>`}
+      : `<p class="mode-local">${hub ? '🔗 Les groupes, les écoles et les NIP se gèrent dans le hub. Ici : résultats et suivi.' : admin ? 'Crée d\'abord une école dans l\'onglet 🏛️ Écoles.' : 'Aucune école active : demande à l\'administrateur d\'en créer une.'}</p>`}
     </form>
     <div class="card"><h2>${admin ? 'Tous les groupes' : 'Mes groupes'}</h2>
       ${T.groupes.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Groupe</th><th>Enseignant</th><th>Tentatives</th><th>Actions</th></tr></thead><tbody>
       ${T.groupes.slice().sort((a, b) => a.groupe.localeCompare(b.groupe)).map((g) => `<tr>
         <td><b>${e(nomGroupe(g.groupe))}</b> <span class="muted small">${e(g.groupe)}</span></td>
-        <td>${admin ? `<select data-reattribuer="${e(g.groupe)}">${proprios.map((p) => `<option value="${e(p.identifiant)}" ${p.identifiant === g.enseignant ? 'selected' : ''}>${e(p.nom)}</option>`).join('')}</select>` : e(g.nomEnseignant)}</td>
+        <td>${admin && !hub ? `<select data-reattribuer="${e(g.groupe)}">${proprios.map((p) => `<option value="${e(p.identifiant)}" ${p.identifiant === g.enseignant ? 'selected' : ''}>${e(p.nom)}</option>`).join('')}</select>` : e(g.nomEnseignant)}</td>
         <td>${g.resultats}</td>
-        <td class="actions-cell"><button class="btn btn-sm btn-ghost danger" data-effacer="${e(g.groupe)}">Effacer les résultats</button><button class="btn btn-sm btn-ghost danger" data-supprimer="${e(g.groupe)}">Supprimer le groupe</button></td></tr>`).join('')}
+        <td class="actions-cell"><button class="btn btn-sm btn-ghost danger" data-effacer="${e(g.groupe)}">Effacer les résultats</button>${hub ? '' : `<button class="btn btn-sm btn-ghost danger" data-supprimer="${e(g.groupe)}">Supprimer le groupe</button>`}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted">Aucun groupe pour l\'instant.</p>'}
       <p class="muted small">« Effacer les résultats » garde le groupe et les NIP des élèves. « Supprimer le groupe » retire aussi les comptes élèves. Pense à exporter le CSV avant (⚙️ Mon compte).</p>
     </div>
@@ -457,7 +478,7 @@ function ongletCompte() {
       <p class="muted small">L'export suit les filtres de l'onglet 👥 Élèves (actuellement : ${lignes.length} tentative${lignes.length > 1 ? 's' : ''}).</p>
       <div class="actions" style="justify-content:flex-start"><button class="btn btn-primary" id="csvDetail">⬇ CSV détaillé (une ligne par question)</button><button class="btn btn-ghost" id="csvSommaire">⬇ CSV sommaire (une ligne par élève)</button></div>
     </div>
-    ${S.LOCAL ? '' : `<form class="card form-inline" id="fMonNip"><h2>Changer mon NIP</h2>
+    ${S.LOCAL || enHub() ? (enHub() ? '<p class="mode-local">🔗 Ton NIP se change dans le hub.</p>' : '') : `<form class="card form-inline" id="fMonNip"><h2>Changer mon NIP</h2>
       <label>Nouveau NIP ${T.session.role === 'admin' ? '(10 à 12 chiffres)' : '(4 à 8 chiffres)'}<input name="n1" type="password" inputmode="numeric" maxlength="${T.session.role === 'admin' ? 12 : 8}" required></label>
       <label>Confirme<input name="n2" type="password" inputmode="numeric" maxlength="${T.session.role === 'admin' ? 12 : 8}" required></label>
       <button class="btn btn-primary">Enregistrer</button></form>`}`;

@@ -79,6 +79,7 @@ function updateHeader() {
 function viewLogin() {
   state.eleve = null; state.profil = null; state.etapeNip = null; state.series = null; state.sessionAttempts = [];
   store.sessionOnglet(null);
+  if (store.hubObligatoire()) { location.replace(store.HUB); return; }
   const codes = store.codesRecents();
   app.appendChild(h('section', { class: 'login-wrap' }, `
     <div class="login-hero">
@@ -346,8 +347,8 @@ function startSeries(cfg) {
       if (!bag.length) bag = [...cfg.themes].sort(() => Math.random() - 0.5);
       plan.push({ m: cfg.moduleId, t: bag.pop() });
     }
-    // Module 5 : on garde l'ordre croissant des niveaux choisis
-    if (cfg.moduleId === 'm5') plan.sort((a, b) => a.t.localeCompare(b.t));
+    // Module 5 : on garde l'ordre croissant des niveaux choisis (ordre de la liste des niveaux)
+    if (cfg.moduleId === 'm5') { const ordre = Object.keys(MODULE_BY_ID.m5.themes); plan.sort((a, b) => ordre.indexOf(a.t) - ordre.indexOf(b.t)); }
   } else if (cfg.mode === 'mixte') {
     for (let i = 0; i < cfg.n; i++) plan.push(pickMixed(stats, cfg.modules));
   } else if (cfg.mode === 'erreurs' || cfg.mode === 'cible') {
@@ -769,8 +770,11 @@ function initChrome() {
   document.getElementById('navHome').onclick = () => go('home');
   document.getElementById('navLogout').onclick = () => {
     if (state.view === 'drill' && !window.confirm('Changer d\'élève? La série en cours sera interrompue.')) return;
-    store.viderFile(); go('login');
+    store.viderFile();
+    if (store.HUB && (store.viaHub() || store.hubObligatoire())) { location.href = store.HUB; return; }
+    go('login');
   };
+  if (store.viaHub()) document.getElementById('navLogout').textContent = '← Hub';
   const sync = document.getElementById('syncStatus');
   store.surSync((st) => {
     if (st.mode === 'local') { sync.textContent = '📴 Local'; sync.title = 'Mode local : les résultats restent sur cet appareil'; return; }
@@ -791,7 +795,14 @@ function initChrome() {
 }
 
 initChrome();
-(() => {
+(async () => {
+  const codeHub = store.recevoirJetonHub();
+  if (codeHub) {
+    document.getElementById('navLogout').textContent = '← Hub';
+    try { reussir(codeHub, await store.ouvrirSessionHub(codeHub)); }
+    catch (e) { toast(e.message || 'Reconnecte-toi depuis le hub.', 'erreur', 5000); go('login'); }
+    return;
+  }
   const code = store.sessionOnglet();
   if (code && store.decouperCode(code)) { reussir(code, null); return; }
   go('login');

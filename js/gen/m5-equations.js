@@ -4,9 +4,10 @@
  */
 import { Frac } from '../math/frac.js';
 import { parse, toLatex, evaluate, sum, Poly } from '../math/expr.js';
-import { solveSteps } from '../math/steps.js';
+import { resoudre } from '../math/steps.js';
+import { piger, equationsDe, tirerBanque, nouveauxNiveaux, NOUVEAUX_NIVEAUX } from './banque.js';
 import * as F from './figures.js';
-import { randInt, randNZ, choice, chance, makeQ, letter, pretty, LETTRES } from './util.js';
+import { randInt, randNZ, choice, chance, shuffle, makeQ, letter, pretty, LETTRES } from './util.js';
 
 const R = randNZ;
 const sol = (lo = -9, hi = 12) => randNZ(lo, hi);
@@ -38,12 +39,15 @@ function niveauDecimal(niveau) {
 }
 
 function eqQ(lhs, rhs, v, extra = {}) {
-  const { steps, solution } = solveSteps(lhs, rhs, v);
+  const { produitCroise = false, ...rest } = extra;
+  const { steps, solution } = resoudre(lhs, rhs, v, { produitCroise });
+  if (!solution) throw new Error(`Aucune solution unique : ${lhs} = ${rhs}`);
+  const fraction = !solution.isInt() && !solution.isDecimal();
   return makeQ({
-    prompt: extra.prompt || `Résous l'équation. <span class="muted">Donne la valeur de \\(${v}\\).</span>`,
+    prompt: rest.prompt || `Résous l'équation. <span class="muted">Donne la valeur de \\(${v}\\)${fraction ? ' (une fraction est acceptée)' : ''}.</span>`,
     tex: `${toLatex(parse(lhs))} = ${toLatex(parse(rhs))}`,
     answerType: 'number', answer: solution, answerTex: `${v} = ${solution.toLatex()}`,
-    keys: [v], steps, source: `${lhs}=${rhs}`, variable: v, ...extra,
+    keys: [v], steps, source: `${lhs}=${rhs}`, variable: v, ...rest,
   });
 }
 
@@ -255,12 +259,159 @@ function geo() {
   return niveau2();
 }
 
-export const THEMES = {
+/* ---------- Niveau 4+ : puissances, parenthèses et signes (style « banque de Nancy ») ----------
+   ex. −3(−3x) + 4 − (2x + 3) + (1)² = 47   ·   (−2)²x − 4(2x − 1) + 5 = 12   ·   (−1)² + (12x − 4)/4 − x − 3x + 10 = 30 */
+const sg = (k) => (k < 0 ? '-' : '+');
+const PIECES = {
+  distrib(v) {                       // +6(x − 2) · −3(2 + x) · −4(2x − 1) · 2(9 − x)
+    const k = randNZ(-6, 10, [1, -1]), c = randNZ(-9, 9);
+    const inner = chance(0.3) ? `${Math.abs(c)}${chance(0.5) ? '+' : '-'}${v}` : sum([[randInt(1, 3), v], [c, '']]);
+    return `${sg(k)}${Math.abs(k)}(${inner})`;
+  },
+  produitNeg(v) {                    // −3(−3x)
+    const k = randNZ(-5, 5, [1, -1]), m = randNZ(-5, 5, [1, -1]);
+    return `${sg(k)}${Math.abs(k)}(${m}${v})`;
+  },
+  moinsParen(v) {                    // −(x + 4) · −(6 + x) · −(2x + 3)
+    const c = randNZ(-9, 9), b = choice([1, 1, 2, 3]);
+    return chance(0.3) ? `-(${Math.abs(c)}+${b === 1 ? '' : b}${v})` : `-(${sum([[b, v], [c, '']])})`;
+  },
+  puisConst() {                      // + (5)² · − (3)² · − (−1)² · + (10)²
+    const n = choice([1, 2, 3, 4, 5, -1, -2, -3, -4, 10]);
+    return `${chance(0.55) ? '+' : '-'}(${n})^2`;
+  },
+  puisCoef(v) {                      // (−2)²x · 4²x · (5)²x
+    const n = choice([2, -2, 3, -3, 4, 5]);
+    const base = n > 0 && chance(0.4) ? `${n}^2` : `(${n})^2`;
+    return `${chance(0.75) ? '+' : '-'}${base}${v}`;
+  },
+  mono(v) { const k = randNZ(-12, 12); return `${sg(k)}${Math.abs(k) === 1 ? '' : Math.abs(k)}${v}`; },
+  cst() { const k = randNZ(-12, 12); return `${sg(k)}${Math.abs(k)}`; },
+  fraction(v) {                      // + (12x − 4)/4
+    const r = choice([2, 3, 4, 5]), a = randInt(1, 4), b = randNZ(-4, 4);
+    return `+(${sum([[r * a, v], [r * b, '']])})/${r}`;
+  },
+};
+function niveauPuissances() {
+  const v = letter(['x', 'x', 'x', 'a', 'n', 'y', 'm']);
+  for (let essai = 0; essai < 300; essai++) {
+    const s = randNZ(-8, 10);
+    const morceaux = [
+      (chance(0.75) ? PIECES.distrib : PIECES.produitNeg)(v),
+      (chance(0.5) ? PIECES.puisConst : PIECES.puisCoef)(v),
+    ];
+    const autres = ['moinsParen', 'mono', 'mono', 'cst', 'cst', 'puisConst', 'fraction'];
+    const nb = randInt(2, 3);
+    for (let i = 0; i < nb; i++) morceaux.push(PIECES[choice(autres)](v));
+    if (morceaux.filter(m => m.includes('^')).length > 2 || morceaux.filter(m => m.includes('/')).length > 1) continue;
+    const lhs = shuffle(morceaux).join('').replace(/^\+/, '');
+    let L;
+    try { L = Poly.fromAst(parse(lhs)); } catch (e) { continue; }
+    const a = L.coef(v);
+    if (a.isZero() || Math.abs(a.toNumber()) > 25) continue;
+    const rhs = at(lhs, v, s);
+    if (!rhs.isInt() || Math.abs(rhs.n) > 150) continue;
+    return eqQ(lhs, rhs.toString(), v);
+  }
+  return niveau4();
+}
+
+/* ---------- Niveau 5 : proportions, résolues par produit croisé (cahier, ch. 3) ----------
+   ex. 2x/30 = 1/3 · 3/(4x) = 5/10 · 1/8 = 2/(x + 4) · 16/(2x − 1) = −20/6 · (6y + 2)/16 = (4y − 6)/4 */
+/** Fraction f écrite comme proportion « b/c » (amplifiée par m), signe au numérateur ou parfois au dénominateur. */
+function fracProp(f, m = randInt(1, 3)) {
+  if (f.d * m === 1) m = randInt(2, 4);
+  const n = Math.abs(f.n) * m, d = f.d * m;
+  if (!f.isNeg()) return `${n}/${d}`;
+  return chance(0.2) ? `${n}/(-${d})` : `-${n}/${d}`;
+}
+const coefTxt = (k, v) => `${k === 1 ? '' : k === -1 ? '-' : k}${v}`;
+function niveauProportions() {
+  const v = letter(['x', 'x', 'a', 'n', 'y', 'm']);
+  const kind = randInt(1, 7);
+  const egal = (g, d) => (chance(0.3) ? eqQ(d, g, v, { produitCroise: true }) : eqQ(g, d, v, { produitCroise: true }));
+  for (let essai = 0; essai < 300; essai++) {
+    const s = randNZ(-9, 12);
+    if (kind === 1) {                                   // kx/a = b/c
+      const k = randInt(1, 5), a = randInt(2, 30);
+      if (a % k === 0 && k > 1) continue;
+      const f = new Frac(k * s, a); if (f.isZero()) continue;
+      return egal(`${coefTxt(k, v)}/${a}`, fracProp(f));
+    }
+    if (kind === 2) {                                   // a/(kx) = b/c   (ou = b, règle du « 1 » au dénominateur)
+      const k = randInt(1, 6), b = randNZ(-9, 9), c = chance(0.2) ? 1 : randInt(2, 12);
+      const a = new Frac(b * k * s, c);
+      if (!a.isInt() || Math.abs(a.n) > 99 || new Frac(b, c).isInt() && c > 1) continue;
+      const droite = c === 1 ? String(b) : fracProp(new Frac(b, c), 1);
+      return egal(`${a.n}/(${coefTxt(k, v)})`, droite);
+    }
+    if (kind === 3) {                                   // a/b = c/(x + d)
+      const d = randNZ(-9, 9), den = s + d, c = randNZ(-9, 9);
+      if (den === 0 || Math.abs(den) > 15) continue;
+      const f = new Frac(c, den);
+      const bas = chance(0.3) && d > 0 ? `${d}+${v}` : sum([[1, v], [d, '']]);
+      return egal(fracProp(f), `${c}/(${bas})`);
+    }
+    if (kind === 4) {                                   // (px + q)/a = b/c
+      const p = randNZ(-5, 6), q = randNZ(-12, 12), a = randInt(2, 9);
+      const f = new Frac(p * s + q, a); if (f.isZero()) continue;
+      return egal(`(${sum([[p, v], [q, '']])})/${a}`, fracProp(f));
+    }
+    if (kind === 5) {                                   // b/(px + q) = c/d
+      const p = randNZ(-4, 4), q = randNZ(-9, 9), den = p * s + q, b = randNZ(-20, 20);
+      if (den === 0 || Math.abs(den) > 20) continue;
+      const f = new Frac(b, den); if (f.d === 1 && Math.abs(f.n) > 12) continue;
+      return egal(`${b}/(${sum([[p, v], [q, '']])})`, fracProp(f));
+    }
+    if (kind === 6) {                                   // (px + q)/a = (rx + t)/b
+      const a = randInt(2, 16), b = randInt(2, 16), p = randNZ(-6, 6), r = randNZ(-6, 6), q = randNZ(-12, 12);
+      if (b * p === a * r || a === b) continue;
+      const t = new Frac(b * (p * s + q), a).sub(new Frac(r * s));
+      if (!t.isInt() || t.isZero() || Math.abs(t.n) > 20) continue;
+      return egal(`(${sum([[p, v], [q, '']])})/${a}`, `(${sum([[r, v], [t.n, '']])})/${b}`);
+    }
+    // k(x − d)/a = b/c
+    const k = randInt(2, 4), d = randNZ(-9, 9), a = randInt(2, 9);
+    if (k % a === 0 || a % k === 0) continue;
+    const f = new Frac(k * (s - d), a); if (f.isZero()) continue;
+    return egal(`${k}(${sum([[1, v], [-d, '']])})/${a}`, fracProp(f));
+  }
+  return niveauFractions();
+}
+
+/* ---------- Banque de l'enseignant (data/equations.js) ---------- */
+function depuisBanque(id) {
+  const produitCroise = id === 'prop';
+  const p = piger(id, { produitCroise });
+  if (!p) return null;
+  return eqQ(p.lhs, p.rhs, p.v, { produitCroise, banque: true });
+}
+/** Un niveau généré peut aussi piger dans la banque (PART_BANQUE). */
+function avecBanque(id, gen) {
+  return (...args) => {
+    if (equationsDe(id).length && tirerBanque()) { const q = depuisBanque(id); if (q) return q; }
+    return gen(...args);
+  };
+}
+
+const THEMES_BASE = {
   n1: { label: 'Niveau 1 — Une étape', gen: niveau1 },
   n2: { label: 'Niveau 2 — Deux étapes', gen: niveau2 },
   n3: { label: 'Niveau 3 — Inconnue des deux côtés', gen: niveau3 },
   n4: { label: 'Niveau 4 — Parenthèses', gen: niveau4 },
+  puis: { label: 'Niveau 4+ — Puissances, parenthèses et signes', gen: niveauPuissances },
   n5: { label: 'Niveau 5 — Équations complexes', gen: niveau5 },
+  prop: { label: 'Niveau 5 — Proportions (produit croisé)', gen: niveauProportions },
   frac: { label: 'Niveau 5+ — Équations avec fractions', gen: niveauFractions },
   geo: { label: 'Géométrie — Trouver x avec le périmètre', gen: geo },
 };
+
+export const THEMES = Object.fromEntries(Object.entries(THEMES_BASE).map(([id, t]) => [id, { ...t, gen: avecBanque(id, t.gen) }]));
+// Nouveaux niveaux créés dans data/equations.js (uniquement la banque; exclus du badge de maîtrise)
+for (const id of nouveauxNiveaux(Object.keys(THEMES_BASE))) {
+  THEMES[id] = {
+    label: (NOUVEAUX_NIVEAUX && NOUVEAUX_NIVEAUX[id]) || `Banque — ${id}`,
+    gen: () => { const q = depuisBanque(id); if (!q) throw new Error(`Banque « ${id} » : aucune équation valide`); return q; },
+    bonus: true,
+  };
+}

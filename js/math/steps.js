@@ -6,7 +6,7 @@
  * Chaque étape : { label: 'texte', tex: 'LaTeX', note?: 'explication' }
  */
 import { Frac, lcm } from './frac.js';
-import { parse, toLatex, expand, Poly, termKey, termsLatex, monoLatex, reducedInfo, evaluate } from './expr.js';
+import { parse, toLatex, expand, Poly, termKey, termsLatex, monoLatex, reducedInfo, evaluate, NonPolyError } from './expr.js';
 
 export const COLORS = ['#2563eb', '#d97706', '#059669', '#db2777', '#7c3aed', '#0891b2'];
 export const CONST_COLOR = '#64748b';
@@ -45,6 +45,10 @@ function features(ast) {
     if (n.t === 'div') {
       const num = n.num.t === 'paren' ? n.num.node : n.num;
       if (num.t === 'add' && num.terms.length > 1) f.divSum = true; else f.monoDiv = true;
+    }
+    if (n.t === 'pow' && varsIn(n.base).length === 0) {
+      f.pow = true;
+      try { if (n.exp % 2 === 0 && evaluate(n.base, {}).isNeg()) f.powNeg = true; } catch (e) { /* ignore */ }
     }
   });
   return f;
@@ -123,11 +127,13 @@ export function solveSteps(lhsSrc, rhsSrc, v) {
   const original = `${toLatex(lhs)} = ${toLatex(rhs)}`;
   const steps = [{ label: 'Équation de départ', tex: original }];
   let L = Poly.fromAst(lhs), R = Poly.fromAst(rhs);
+  verifierPremierDegre(L, v); verifierPremierDegre(R, v);
 
   const li = reducedInfo(lhs), ri = reducedInfo(rhs);
   if (!li.reduced || !ri.reduced) {
     const f1 = features(lhs), f2 = features(rhs);
     const notes = [];
+    if (f1.pow || f2.pow) notes.push(f1.powNeg || f2.powNeg ? 'calcul des puissances (attention : (−2)² = (−2) × (−2) = 4)' : 'calcul des puissances');
     if (f1.distrib || f2.distrib) notes.push('distributivité');
     if (f1.minusParen || f2.minusParen) notes.push('signe − devant la parenthèse');
     if (f1.divSum || f2.divSum) notes.push('division de chaque terme');
@@ -204,6 +210,78 @@ export function solveSteps(lhsSrc, rhsSrc, v) {
     });
   } catch (e) { /* validation facultative */ }
   return { steps, solution: sol };
+}
+
+/** L'équation doit être du 1er degré, avec une seule inconnue v. */
+function verifierPremierDegre(p, v) {
+  for (const t of p.terms()) {
+    const ks = Object.keys(t.vars).filter(k => t.vars[k] > 0);
+    if (ks.some(k => k !== v)) throw new NonPolyError('Une seule inconnue est permise');
+    if ((t.vars[v] || 0) > 1) throw new NonPolyError('L\'équation n\'est pas du 1er degré');
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Proportions : produit croisé                                        */
+/* ------------------------------------------------------------------ */
+/** Membre → { num, den, ajout } ; ajout = true si on a écrit « /1 » (règle du cahier). */
+function enFraction(node) {
+  if (node.t === 'paren') return enFraction(node.node);
+  if (node.t === 'div' && node.op === '/') return { num: node.num, den: node.den, ajout: false };
+  // « −5/2 » : le signe s'applique au numérateur
+  const negDiv = (node.t === 'add' && node.terms.length === 1 && node.terms[0].sign < 0 && node.terms[0].node.t === 'div' && node.terms[0].node.op === '/')
+    ? node.terms[0].node : (node.t === 'neg' && node.node.t === 'div' && node.node.op === '/') ? node.node : null;
+  if (negDiv) return { num: { t: 'neg', node: negDiv.num }, den: negDiv.den, ajout: false };
+  return { num: node, den: { t: 'num', v: new Frac(1), raw: '1' }, ajout: true };
+}
+/** Vrai si l'équation a la forme « fraction = fraction » (ou fraction = nombre/expression). */
+export function estProportion(lhsSrc, rhsSrc) {
+  const lhs = typeof lhsSrc === 'string' ? parse(lhsSrc) : lhsSrc;
+  const rhs = typeof rhsSrc === 'string' ? parse(rhsSrc) : rhsSrc;
+  const a = enFraction(lhs), b = enFraction(rhs);
+  return !(a.ajout && b.ajout);
+}
+const entreParen = (n) => (['add', 'neg'].includes(n.t) || (n.t === 'num' && n.v.isNeg()) ? { t: 'paren', node: n.t === 'paren' ? n.node : n } : n);
+const fois = (a, b) => ({ t: 'mul', factors: [entreParen(a), entreParen(b)], ops: ['*'] });
+
+/**
+ * Résout une équation sous forme de proportion a/b = c/d par le PRODUIT CROISÉ (a × d = b × c),
+ * comme dans le cahier. Fonctionne aussi quand l'inconnue est au dénominateur.
+ * Renvoie { steps, solution }
+ */
+export function proportionSteps(lhsSrc, rhsSrc, v) {
+  const lhs = typeof lhsSrc === 'string' ? parse(lhsSrc) : lhsSrc;
+  const rhs = typeof rhsSrc === 'string' ? parse(rhsSrc) : rhsSrc;
+  const A = enFraction(lhs), B = enFraction(rhs);
+  if (A.ajout && B.ajout) throw new NonPolyError('Ce n\'est pas une proportion');
+  const fr = (x) => `\\frac{${toLatex(x.num.t === 'paren' ? x.num.node : x.num)}}{${toLatex(x.den.t === 'paren' ? x.den.node : x.den)}}`;
+  const steps = [{ label: 'Équation de départ', tex: `${toLatex(lhs)} = ${toLatex(rhs)}` }];
+  if (A.ajout || B.ajout) {
+    steps.push({ label: 'Écris chaque membre sous forme de fraction', note: 'Un nombre ou une expression seule peut s\'écrire sur 1 : on ajoute 1 au dénominateur avant le produit croisé.', tex: `${fr(A)} = ${fr(B)}` });
+  }
+  const gauche = fois(A.num, B.den), droite = fois(A.den, B.num);
+  steps.push({ label: 'Fais le produit croisé', note: 'Dans une proportion, le produit des extrêmes est égal au produit des moyens : si a/b = c/d, alors a × d = b × c.', tex: `${toLatex(gauche)} = ${toLatex(droite)}` });
+  const suite = solveSteps(gauche, droite, v);
+  if (!suite.solution) return { steps: steps.concat(suite.steps.slice(1)), solution: null, noUnique: true };
+  const sans = suite.steps.slice(1).filter(s => s.label !== 'Validation');
+  steps.push(...sans);
+  const env = { [v]: suite.solution };
+  const lv = evaluate(lhs, env), rv = evaluate(rhs, env); // lance une erreur si un dénominateur devient nul
+  steps.push({
+    label: 'Validation',
+    note: 'On remplace l\'inconnue par la solution dans l\'équation de départ : les deux membres doivent être égaux.',
+    tex: `${toLatex(lhs, { subst: env })} = ${lv.toLatex()} \\quad\\text{et}\\quad ${toLatex(rhs, { subst: env })} = ${rv.toLatex()} \\;${lv.eq(rv) ? '\\checkmark' : '\\times'}`,
+  });
+  return { steps, solution: suite.solution };
+}
+
+/** Résout une équation : méthode habituelle, ou produit croisé si l'inconnue est au dénominateur. */
+export function resoudre(lhsSrc, rhsSrc, v, { produitCroise = false } = {}) {
+  if (produitCroise && estProportion(lhsSrc, rhsSrc)) return proportionSteps(lhsSrc, rhsSrc, v);
+  try { return solveSteps(lhsSrc, rhsSrc, v); } catch (e) {
+    if (e instanceof NonPolyError && /dénominateur|plusieurs termes/.test(e.message)) return proportionSteps(lhsSrc, rhsSrc, v);
+    throw e;
+  }
 }
 
 /* ------------------------------------------------------------------ */

@@ -18,6 +18,7 @@ js/storage.js         ← connexion, progression, envoi hors ligne
 js/math/              ← moteur algébrique (correction, démarches)
 js/gen/               ← générateurs des 5 modules + schémas SVG
 data/enonces.js       ← ✏️ banques d'énoncés modifiables (module 4)
+data/equations.js     ← ✏️ banque d'équations modifiable (module 5)
 lib/katex/            ← affichage mathématique (inclus : fonctionne sur un réseau filtré)
 version.json          ← ✏️ numéro de version (à changer à chaque mise à jour du site)
 sw.js, manifest.webmanifest, assets/  ← mode hors ligne et application installable
@@ -107,7 +108,7 @@ export const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfy…/exe
 | 2. Réduction | addition et soustraction (signe − devant la parenthèse) · multiplication, division, distributivité · chaînes d'opérations |
 | 3. Valeur numérique | 1 variable · 2 variables · défi (3 variables, quotient, piège `−x²`) |
 | 4. Modélisation | traduction (banque) · problèmes en contexte (âges, argent, consécutifs) · périmètre et aire avec schéma |
-| 5. Équations | N1 une étape · N2 deux étapes · N3 inconnue des deux côtés · N4 parenthèses · N5 complexes · **N5+ équations avec fractions** (ex. `(−x + 2)/3 = −x`, `x/4 + 11/12 = x/6 − 3/4`, `2x/7 + 3 = (x + 2)/3 + 2`) · géométrie (trouver x avec le périmètre). Des **décimales** apparaissent aux niveaux 2, 3 et 5 (ex. `3,5x − 7 + 2x = 16,1`) |
+| 5. Équations | N1 une étape · N2 deux étapes · N3 inconnue des deux côtés · N4 parenthèses · **N4+ puissances, parenthèses et signes** (ex. `−3(−3x) + 4 − (2x + 3) + (1)² = 47`, `(−2)²x − 4(2x − 1) + 5 = 12`) · N5 complexes · **N5 proportions, résolues par produit croisé** (ex. `3/(4x) = 5/10`, `1/8 = 2/(x + 4)`, `(6y + 2)/16 = (4y − 6)/4`) · **N5+ équations avec fractions** (ex. `(−x + 2)/3 = −x`, `x/4 + 11/12 = x/6 − 3/4`, `2x/7 + 3 = (x + 2)/3 + 2`) · géométrie (trouver x avec le périmètre). Des **décimales** apparaissent aux niveaux 2, 3 et 5 (ex. `3,5x − 7 + 2x = 16,1`) |
 
 - **Séries** de 5, 10, 15 ou 20 questions. La difficulté est progressive (facile → difficile) ou fixe.
 - **2 essais par question**, puis la **démarche étape par étape** : termes semblables en couleur, opération inverse faite des deux côtés, **validation** de la solution.
@@ -209,7 +210,39 @@ node tests/engine.test.mjs       # moteur de correction
 node tests/appsscript.test.cjs   # script Google (simulé)
 node tests/badges.test.mjs       # XP, niveaux et badges
 node tests/feedback.test.mjs     # fiabilité des diagnostics d'erreurs
+node tests/equations.test.mjs    # banque d'équations (data/equations.js)
 ```
+
+## ✏️ Ajouter des équations (module 5)
+
+Ouvre `data/equations.js`. Les équations sont rangées par niveau; **une équation par ligne**, entre apostrophes, suivie d'une virgule :
+
+```js
+  puis: [
+    '-3(-3x) + 4 - (2x + 3) + (1)^2 = 47',
+    '(-2)^2x - 4(2x - 1) + 5 = 12',
+  ],
+  prop: [
+    '3/(4x) = 5/10',
+    '(6y + 2)/16 = (4y - 6)/4',
+  ],
+```
+
+L'application **résout chaque équation elle-même** : réponse, démarche étape par étape (produit croisé pour le niveau `prop`) et validation. Il n'y a pas de réponse à écrire.
+
+| Pour écrire… | Tape |
+|---|---|
+| 3 × x | `3x` |
+| une fraction | `2x/30`, `(12x - 4)/4` (parenthèses autour d'un numérateur à plusieurs termes) |
+| l'inconnue au dénominateur | `3/(4x)`, `16/(2x - 1)` |
+| une puissance | `(-2)^2`, `4^2x` |
+| une décimale | `0,4x` ou `0.4x` |
+
+- Niveaux disponibles : `n1` `n2` `n3` `n4` `puis` `n5` `prop` `frac`. Dans ces niveaux, la banque s'ajoute aux équations générées automatiquement (`PART_BANQUE` = 0,4, soit environ 4 questions sur 10 pigées dans la banque, sans répétition).
+- **Nouveau niveau** (ex. une révision) : ajoute une liste avec un nouveau nom (ex. `revision: [ … ]`) et son titre dans `NOUVEAUX_NIVEAUX`. Il apparaît automatiquement dans le module 5 et dans l'espace enseignant (il ne compte pas pour le badge de maîtrise).
+- Paramètres aléatoires : `{a}` `{b}` `{c}` `{d}` (nombres de 2 à 9, différents) et `{v}` (lettre), ex. `'{a}({v} - {b}) + (3)^2 = {c}{v} - 4'`.
+- Une équation mal écrite, **sans solution** ou du 2<sup>e</sup> degré est ignorée. Pour vérifier ta banque : `node tests/equations.test.mjs` (affiche la solution de chaque équation).
+- Les réponses peuvent être des fractions : l'élève peut répondre `23/11` ou une valeur arrondie au centième.
 
 ## ⚙️ Réglages (`js/config.js`)
 | Réglage | Par défaut | Effet |
@@ -236,3 +269,14 @@ node tests/feedback.test.mjs     # fiabilité des diagnostics d'erreurs
 | 🔑 « Reconnecte-toi » | La session de l'élève a expiré (après 180 jours ou une réinitialisation du NIP). Il se reconnecte avec son NIP, et les réponses en attente partent automatiquement. |
 | Les résultats n'arrivent pas | Vérifie que le déploiement est bien « Qui a accès : **Tout le monde** » et que l'URL se termine par `/exec`. |
 | Une modification de `Code.gs` ne s'applique pas | Publie une **nouvelle version** du déploiement (voir l'étape 1). |
+
+---
+
+## 🔗 Utilisation avec le hub d'entraînement (connexion unique)
+
+Cette version peut recevoir ses élèves et ses enseignants **depuis le hub** : ils arrivent déjà connectés (jeton signé dans l'adresse, `#hub=…`), sans retaper leur NIP. L'ancienne connexion reste disponible tant que `HUB_OBLIGATOIRE` vaut `false`.
+
+* **Script** (`apps-script/Code.gs`) : identifiant d'application `HUB_APP_ID = 'algebre'`; menu **🔗 Coller le secret du hub** et **🔗 Exporter les comptes pour le hub**.
+* **Site** (`js/config.js`) : `HUB_URL` (adresse du hub) et `HUB_OBLIGATOIRE`.
+* Avec le hub, les écoles, les groupes, les comptes enseignants et les NIP se gèrent dans le **hub**; ici, on garde les résultats, la progression et le contenu propre à Algèbre².
+* Procédure complète : **`MIGRATION.md` du dossier du hub**.

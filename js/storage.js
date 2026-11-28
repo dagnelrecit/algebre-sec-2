@@ -5,7 +5,7 @@
  *  - progression sauvegardée dans la feuille et fusionnée entre appareils;
  *  - file d'attente hors ligne : rien n'est perdu si le Wi-Fi coupe.
  */
-import { GOOGLE_SCRIPT_URL, CONFIG } from './config.js';
+import { GOOGLE_SCRIPT_URL, CONFIG, HUB_URL, HUB_OBLIGATOIRE } from './config.js';
 import { estPerime } from './maj.js';
 
 /* ---------- Stockage local sécuritaire ---------- */
@@ -40,6 +40,31 @@ export async function api(action, donnees = {}, delaiMs = 15000) {
     if (!json.ok) { const err = new Error(json.error || 'Erreur du serveur'); err.serveur = true; throw err; }
     return json;
   } finally { clearTimeout(minuterie); }
+}
+
+/* ---------- Hub : connexion unique ---------- */
+export const HUB = /^https:\/\//.test(String(HUB_URL || '')) ? String(HUB_URL) : '';
+export const hubObligatoire = () => !!HUB && !!HUB_OBLIGATOIRE;
+/** Le hub nous envoie l'élève avec un jeton signé dans l'adresse (#hub=…, jamais transmis à un serveur). Renvoie le code, ou null. */
+export function recevoirJetonHub() {
+  let m;
+  try { m = /(?:^|[#&])hub=([\w.-]+)/.exec(location.hash); } catch (e) { return null; }
+  if (!m) return null;
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ok */ }
+  try {
+    const t = m[1], p = JSON.parse(decodeURIComponent(escape(atob(t.split('.')[0].replace(/-/g, '+').replace(/_/g, '/')))));
+    if (p.r !== 'e' || !RX_CODE.test(String(p.code)) || Date.now() > p.exp) return null;
+    store.set('alg:jeton:' + p.code, t);
+    store.del('alg:relogin:' + p.code);
+    store.set('alg:hub', true);
+    return p.code;
+  } catch (e) { return null; }
+}
+export const viaHub = () => !!HUB && store.get('alg:hub', false);
+/** Ouvre la session avec le jeton du hub : renvoie la progression du serveur (ou null si hors ligne). */
+export async function ouvrirSessionHub(code) {
+  try { const rep = await api('studentSession', { code, token: jeton(code) }, 15000); return rep.progression || null; }
+  catch (e) { if (e.serveur) throw e; return null; }
 }
 
 /* ---------- Codes élèves ---------- */

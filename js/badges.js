@@ -31,7 +31,7 @@ const PAR_ID = Object.fromEntries(BADGES.map((b) => [b.id, b]));
 /** XP d'une réponse : 10 au 1er essai, 5 au 2e, +2 si difficile (niveau 3, ou niveaux 4-5 et géométrie des équations). */
 export function xpReponse(q, resultat) {
   if (!resultat) return 0;
-  const difficile = q.module === 'm5' ? ['n4', 'n5', 'geo'].includes(q.theme) : q.difficulty === 3;
+  const difficile = q.module === 'm5' ? ['n4', 'puis', 'n5', 'prop', 'frac', 'geo'].includes(q.theme) : q.difficulty === 3;
   return (resultat === 1 ? 10 : 5) + (difficile ? 2 : 0);
 }
 /** Bonus de fin de série : 20 XP, +20 si tout est réussi du premier coup. */
@@ -79,7 +79,7 @@ export function verifierBadges(profil, stats, ctx = {}) {
   if (reussis((k) => ['m4/perimetre', 'm4/aire', 'm5/geo'].includes(k)) >= 10) gagner('geometre');
   if ((bt['m5/n5'] || { first: 0 }).first >= 5) gagner('sommet');
   MODULES.forEach((m) => {
-    const ok = Object.keys(m.themes).every((t) => { const s = bt[`${m.id}/${t}`]; return s && s.n >= 8 && s.ok / s.n >= 0.8; });
+    const ok = Object.keys(m.themes).filter((t) => !m.themes[t].bonus).every((t) => { const s = bt[`${m.id}/${t}`]; return s && s.n >= 8 && s.ok / s.n >= 0.8; });
     if (ok) gagner('maitre_' + m.id);
   });
   if (ctx.fin) {

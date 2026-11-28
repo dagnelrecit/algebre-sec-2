@@ -38,7 +38,9 @@ export const INTENTIONS = {
   'm5/n2': 'Je suis capable de résoudre une équation en deux étapes.',
   'm5/n3': 'Je suis capable de résoudre une équation dont l\'inconnue est des deux côtés.',
   'm5/n4': 'Je suis capable de résoudre une équation avec des parenthèses.',
+  'm5/puis': 'Je suis capable de résoudre une équation qui contient des puissances, des parenthèses et des signes négatifs.',
   'm5/n5': 'Je suis capable de résoudre une équation qui demande de réduire chaque membre.',
+  'm5/prop': 'Je suis capable de résoudre une équation sous forme de proportion à l\'aide du produit croisé.',
   'm5/frac': 'Je suis capable de résoudre une équation qui contient des fractions.',
   'm5/geo': 'Je suis capable de trouver une mesure inconnue à partir du périmètre.',
 };
@@ -53,6 +55,8 @@ const INDICES = {
   'm4/traduction': 'Repère les mots-clés (somme, différence, produit, double, carré…) et respecte l\'ordre de l\'énoncé.',
   m5: 'Fais la même opération des deux côtés pour isoler l\'inconnue, puis valide en remplaçant ta réponse dans l\'équation.',
   'm5/frac': 'Multiplie chaque membre par un dénominateur commun pour faire disparaître les fractions.',
+  'm5/puis': 'Calcule d\'abord les puissances (attention : (−2)² = 4), élimine les parenthèses, puis regroupe les termes semblables avant d\'isoler l\'inconnue.',
+  'm5/prop': 'Fais le produit croisé (a/b = c/d donne a × d = b × c), puis résous l\'équation obtenue.',
   'm5/geo': 'Additionne les mesures de tous les côtés, égale le tout au périmètre, puis résous l\'équation.',
 };
 export function indiceProcessus(q) {
