@@ -10,7 +10,7 @@
 export const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx7ywzM34F9-bKKV4nhUOWsFuBpASaGS0WCTTOVDOMfHjXnLKNisgbREPSTXn6asdob/exec";
 
 export const HUB_URL = "https://dagnelrecit.github.io/hub-eleves/";   // Verbes : const HUB_URL = "…";
-export const HUB_OBLIGATOIRE = false;                                  // Verbes : const HUB_OBLIGATOIRE = false;
+export const HUB_OBLIGATOIRE = true;                                  // Verbes : const HUB_OBLIGATOIRE = false;
 
 export const CONFIG = {
   QUESTIONS_PAR_SERIE: 10,   // choix proposé par défaut (5, 10, 15 ou 20)
