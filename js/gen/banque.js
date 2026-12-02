@@ -41,6 +41,8 @@ export function preparer(texte, { produitCroise = false } = {}) {
 }
 
 const sacs = {};
+/** Vide les tirages sans répétition (le minitest regénère ainsi exactement les mêmes questions). */
+export function viderSacs() { Object.keys(sacs).forEach((k) => delete sacs[k]); }
 /** Équations (texte) d'un niveau. */
 export function equationsDe(themeId) {
   const liste = BANQUE[themeId];

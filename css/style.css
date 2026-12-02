@@ -463,3 +463,22 @@ input, select { font: inherit; color: var(--ink); }
 .pe-texte { font-weight: 700; font-size: 1.05rem; }
 #etapeBox .steps { margin-top: .5rem; }
 .hard.erreurs li { grid-template-columns: 1fr 60px 64px; align-items: start; padding: .3rem 0; border-bottom: 1px dashed var(--line); }
+
+/* ---------- Minitest ---------- */
+.mt-tete { display: flex; justify-content: space-between; gap: 1rem; align-items: center; border-top: 5px solid var(--accent); }
+.mt-compte { text-align: center; min-width: 110px; }
+.mt-compte b { display: block; font-size: 2rem; color: var(--primary); line-height: 1; }
+.mt-compte span { font-size: .8rem; color: var(--muted); }
+.mt-pal { display: flex; flex-wrap: wrap; gap: .35rem; margin: .8rem 0 1rem; }
+.mt-pal button { min-width: 2.4rem; height: 2.4rem; border-radius: 10px; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); font-weight: 700; cursor: pointer; }
+.mt-pal button.fait { background: var(--primary-soft); border-color: var(--primary-2); color: var(--primary); }
+.mt-pal button.actuelle { outline: 3px solid var(--accent); outline-offset: 1px; }
+.mt-pal .mt-revue-btn { padding: 0 .8rem; background: var(--primary); color: #fff; border-color: var(--primary); }
+.minitest .choice.selected { border-color: var(--primary); background: var(--primary-soft); box-shadow: 0 0 0 2px var(--primary-2) inset; }
+.minitest .choice.selected .choice-key { background: var(--primary); color: #fff; }
+.mt-nav { margin-top: .8rem; }
+.mt-envoi h2 { margin-top: 0; }
+.mt-fin-ico { font-size: 4rem; }
+.compteur.en-cours { background: var(--mid); }
+tr.mt-actif { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.form-minitest .chip { margin-bottom: .2rem; }

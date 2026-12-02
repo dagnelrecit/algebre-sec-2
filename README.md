@@ -13,8 +13,9 @@ enseignant.html       ← espace enseignant (identifiant + NIP)
 css/style.css         ← design (clair/sombre, responsive)
 js/config.js          ← ⚠️ LE fichier à modifier (URL du script)
 js/app.js             ← logique élève (séries, rétroaction, bilan)
-js/teacher.js         ← logique enseignant
+js/teacher.js         ← logique enseignant (dont l'onglet Minitests)
 js/storage.js         ← connexion, progression, envoi hors ligne
+js/minitest.js        ← minitests : tirage des 20 questions (le même à chaque rechargement)
 js/math/              ← moteur algébrique (correction, démarches)
 js/gen/               ← générateurs des 5 modules + schémas SVG
 data/enonces.js       ← ✏️ banques d'énoncés modifiables (module 4)
@@ -150,6 +151,28 @@ export const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfy…/exe
 - XP, niveaux et badges font partie de la progression sauvegardée : ils suivent l'élève sur tous ses appareils. Aucun classement entre élèves n'est affiché.
 - Dans l'espace enseignant, la fiche d'un élève affiche son niveau, sa série de jours et ses badges.
 
+### 📝 Minitests (le groupe passe en mode minitest)
+Onglet **📝 Minitests** de l'espace enseignant :
+1. Choisis le **groupe**, un **titre** et **un ou plusieurs modules**, puis clique sur **Mettre le groupe en mode minitest**.
+2. **20 questions** sont pigées dans les modules choisis. Elles sont réparties également entre les modules, avec une difficulté croissante dans chacun (au module 5, du niveau 1 vers les niveaux supérieurs).
+3. **Chaque élève a sa propre version.** S'il recharge la page, il retrouve les mêmes questions et ses réponses déjà écrites.
+4. **Pendant le minitest**, en entrant dans l'application (ou dans la minute qui suit le lancement, s'il est déjà connecté), l'élève voit **seulement le minitest** : les boutons *Modules* et *Mon tableau de bord* disparaissent. Les règles de passation :
+   - une réponse par question, **sans correction ni démarche**, et sans XP ni badge;
+   - l'élève peut revenir sur une question avant l'envoi;
+   - une écriture illisible (ex. `3x+`) est signalée tout de suite, sans dire si la réponse est bonne.
+5. **Après l'envoi**, l'élève retrouve Algèbre² comme d'habitude. S'il n'y a pas de réseau, l'envoi part automatiquement au retour de la connexion. Le résultat (nombre de bonnes réponses) lui est montré seulement si tu as coché l'option.
+6. **Terminer** rend l'accès à tout le groupe. Les réponses déjà écrites par un élève qui n'avait pas envoyé sont alors envoyées automatiquement.
+7. Le bouton **Résultats** affiche :
+   - les remises (« 18 / 22 », moyenne, médiane) et la liste des élèves qui n'ont pas encore remis;
+   - le résultat de chaque élève, avec sa réussite par module;
+   - ses réponses (clic sur l'élève), la réussite du groupe par thème et les erreurs fréquentes;
+   - un export **CSV**.
+- Un seul minitest en cours par groupe. Les réponses des minitests sont présentées **à part** : elles ne comptent pas dans les onglets 👥 Élèves et 🔥 Thèmes difficiles.
+- Dans la feuille : onglets **Minitests** et **Remises minitest**, et colonne **Q « Minitest (ID) »** dans *Tentatives*.
+- Le verrouillage se fait dans l'application de l'élève : c'est un encadrement de classe, pas un examen surveillé (un élève très habile avec les outils du navigateur pourrait le contourner).
+
+> 🆕 **Mise à jour vers les minitests (script version 6)** : colle le nouveau `Code.gs`, enregistre, recharge la feuille, lance **Algèbre² › 1. Préparer la feuille** (crée les nouveaux onglets), puis publie une **nouvelle version** du déploiement. Téléverse ensuite le site : `version.json` est déjà à jour. Vérifie que `?action=ping` affiche `"version":6`.
+
 ### Rôles : administrateur et enseignants
 | | Administrateur (`admin`) | Enseignant |
 |---|---|---|
@@ -211,6 +234,7 @@ node tests/appsscript.test.cjs   # script Google (simulé)
 node tests/badges.test.mjs       # XP, niveaux et badges
 node tests/feedback.test.mjs     # fiabilité des diagnostics d'erreurs
 node tests/equations.test.mjs    # banque d'équations (data/equations.js)
+node tests/minitest.test.cjs     # minitests (script Google simulé)
 ```
 
 ## ✏️ Ajouter des équations (module 5)

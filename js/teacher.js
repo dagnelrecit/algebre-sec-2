@@ -12,7 +12,7 @@ import { ERREURS } from './feedback.js';
 
 const app = document.getElementById('app');
 const T = {
-  token: null, session: null, lignes: [], groupes: [], ecoles: [], orphelins: [], enseignants: [],
+  token: null, session: null, lignes: [], lignesMt: [], groupes: [], ecoles: [], orphelins: [], enseignants: [], minitests: [], remises: [], mtOuvert: null,
   tab: 'eleves', f: { groupe: '', eleve: '', module: '', du: '', au: '' },
 };
 try { const v = JSON.parse(sessionStorage.getItem('alg:ens') || 'null'); if (v) { T.token = v.token; T.session = v.session; } } catch (err) { /* rien */ }
@@ -157,13 +157,19 @@ async function charger() {
       T.lignes = S.tentativesLocales().map(normaliser);
       T.groupes = [...new Set(T.lignes.map((l) => l.groupe))].map((g) => ({ groupe: g, enseignant: 'admin', nomEnseignant: 'Mode local', resultats: T.lignes.filter((l) => l.groupe === g).length }));
       T.ecoles = []; T.orphelins = []; T.enseignants = [];
+      const loc = S.store.get(S.CLE_MINITESTS_LOCAL, { minitests: [], remises: [] });
+      T.minitests = loc.minitests || []; T.remises = loc.remises || [];
     } else {
       const admin = T.session.role === 'admin';
-      const [res, grp, ens] = await Promise.all([apiT('getResults', {}, 45000), apiT('listGroups'), admin && !enHub() ? apiT('listTeachers') : Promise.resolve(null)]);
+      const [res, grp, ens, mts] = await Promise.all([apiT('getResults', {}, 45000), apiT('listGroups'), admin && !enHub() ? apiT('listTeachers') : Promise.resolve(null), apiT('listMinitests').catch(() => ({ minitests: [], remises: [] }))]);
+      T.minitests = mts.minitests || []; T.remises = mts.remises || [];
       T.lignes = (res.lignes || []).map(normaliser);
       T.groupes = grp.groupes || []; T.ecoles = grp.ecoles || []; T.orphelins = grp.orphelins || [];
       T.enseignants = ens ? ens.enseignants : (grp.enseignants || []);
     }
+    // Les réponses des minitests sont présentées à part (onglet 📝 Minitests) : elles ne se mêlent pas aux pratiques
+    T.lignesMt = T.lignes.filter((l) => l.minitest || l.mode === 'minitest');
+    T.lignes = T.lignes.filter((l) => !(l.minitest || l.mode === 'minitest'));
     vueTableau();
   } catch (err) {
     if (/session expirée/i.test(err.message)) {
@@ -182,7 +188,7 @@ function normaliser(a) {
 
 /* ================= Tableau de bord ================= */
 const ONGLETS = [
-  ['eleves', '👥 Élèves'], ['themes', '🔥 Thèmes difficiles'], ['groupes', '🏫 Mes groupes', 'cloud'],
+  ['eleves', '👥 Élèves'], ['themes', '🔥 Thèmes difficiles'], ['minitests', '📝 Minitests'], ['groupes', '🏫 Mes groupes', 'cloud'],
   ['ecoles', '🏛️ Écoles', 'admin'], ['enseignants', '🧑‍🏫 Enseignants', 'admin'], ['compte', '⚙️ Mon compte'],
 ];
 function vueTableau() {
@@ -194,13 +200,14 @@ function vueTableau() {
     </div>
     <nav class="tabs" role="tablist">${ONGLETS.filter(([, , cond]) => !cond || (cond === 'admin' ? admin && !S.LOCAL && !enHub() : !S.LOCAL))
       .map(([id, lib]) => { const n = id === 'enseignants' ? T.enseignants.filter((x) => x.enAttente).length : 0;
-        return `<button role="tab" data-tab="${id}" aria-selected="${T.tab === id}" class="${T.tab === id ? 'active' : ''}">${lib}${n ? ` <span class="compteur">${n}</span>` : ''}</button>`; }).join('')}</nav>
+        const enCours = id === 'minitests' ? T.minitests.filter((m) => m.actif).length : 0;
+        return `<button role="tab" data-tab="${id}" aria-selected="${T.tab === id}" class="${T.tab === id ? 'active' : ''}">${lib}${n ? ` <span class="compteur">${n}</span>` : ''}${enCours ? ` <span class="compteur en-cours" title="Minitest en cours">${enCours}</span>` : ''}</button>`; }).join('')}</nav>
     ${admin && T.tab !== 'enseignants' && T.enseignants.some((x) => x.enAttente) ? `<p class="mode-local">📨 ${T.enseignants.filter((x) => x.enAttente).length} demande(s) de compte enseignant en attente : <button class="link" id="voirDemandes">voir les demandes</button></p>` : ''}
     <div id="corps"></div>`;
   app.querySelector('#btnActualiser').onclick = charger;
   const vd = app.querySelector('#voirDemandes'); if (vd) vd.onclick = () => { T.tab = 'enseignants'; vueTableau(); };
   app.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { T.tab = b.dataset.tab; vueTableau(); }; });
-  ({ eleves: ongletEleves, themes: ongletThemes, groupes: ongletGroupes, ecoles: ongletEcoles, enseignants: ongletEnseignants, compte: ongletCompte })[T.tab]();
+  ({ eleves: ongletEleves, themes: ongletThemes, minitests: ongletMinitests, groupes: ongletGroupes, ecoles: ongletEcoles, enseignants: ongletEnseignants, compte: ongletCompte })[T.tab]();
 }
 
 /* ---------- Filtres communs ---------- */
@@ -357,6 +364,126 @@ function ongletThemes() {
       </tbody></table></div>` : '<p class="muted">Aucune donnée pour ces filtres.</p>'}
     </div>`;
   lierFiltres(corps, ongletThemes);
+}
+
+/* ---------- 📝 Minitests ---------- */
+const NOMS_MODULES = (ids) => MODULES.filter((m) => (ids || []).includes(m.id)).map((m) => `${m.num}. ${m.titre}`);
+const groupesMinitest = () => [...new Set([...T.groupes.map((g) => g.groupe), ...(S.LOCAL ? T.lignes.map((l) => l.groupe) : [])])].filter(Boolean).sort();
+async function actionMinitest(action, data) {
+  if (!S.LOCAL) return apiT(action, data);
+  const c = S.store.get(S.CLE_MINITESTS_LOCAL, { minitests: [], remises: [] });
+  c.minitests = c.minitests || []; c.remises = c.remises || [];
+  if (action === 'startMinitest') {
+    if (c.minitests.some((m) => m.actif && m.groupe === data.groupe)) throw new Error('Ce groupe a déjà un minitest en cours : termine-le d\'abord.');
+    c.minitests.push({ id: 't' + Math.random().toString(36).slice(2, 14), proprietaire: 'admin', groupe: data.groupe, titre: data.titre || 'Minitest', modules: data.modules, n: 20, actif: true, montrerResultat: data.montrerResultat, lanceLe: new Date().toISOString(), termineLe: '' });
+  } else if (action === 'stopMinitest') {
+    const m = c.minitests.find((x) => x.id === data.id); if (m) { m.actif = false; m.termineLe = new Date().toISOString(); }
+  } else if (action === 'deleteMinitest') {
+    c.minitests = c.minitests.filter((x) => x.id !== data.id); c.remises = c.remises.filter((x) => x.minitest !== data.id);
+  }
+  S.store.set(S.CLE_MINITESTS_LOCAL, c);
+  return { ok: true };
+}
+/** Élèves connus d'un groupe (ceux qui ont déjà utilisé l'application ou remis le minitest). */
+const elevesDuGroupe = (g) => [...new Set([...T.lignes, ...T.lignesMt].filter((a) => a.groupe === g).map((a) => a.code).concat(T.remises.filter((r) => r.groupe === g || (S.decouperCode(r.code) || {}).groupe === g).map((r) => r.code)))].sort();
+
+function ongletMinitests() {
+  const corps = document.getElementById('corps');
+  const groupes = groupesMinitest();
+  const enCours = T.minitests.filter((m) => m.actif);
+  const liste = T.minitests.slice().sort((a, b) => String(b.lanceLe).localeCompare(String(a.lanceLe)));
+  corps.innerHTML = `
+    <form class="card form-minitest" id="fMt">
+      <h2>Lancer un minitest</h2>
+      <p class="muted small">Le groupe passe en <b>mode minitest</b> : en entrant dans l'application, ses élèves ne voient que le minitest (20 questions pigées dans les modules choisis, une version différente par élève, sans correction pendant le test). Dès qu'un élève envoie son minitest, il retrouve l'application habituelle. « Terminer le minitest » rend l'accès à tout le groupe (les réponses déjà écrites sont alors envoyées).</p>
+      ${groupes.length ? `<div class="field-row">
+        <label class="field"><span>Groupe</span><select name="groupe">${groupes.map((g) => `<option value="${e(g)}" ${enCours.some((m) => m.groupe === g) ? 'disabled' : ''}>${e(nomGroupe(g))}${enCours.some((m) => m.groupe === g) ? ' (minitest en cours)' : ''}</option>`).join('')}</select></label>
+        <label class="field"><span>Titre (vu par les élèves)</span><input name="titre" maxlength="60" placeholder="ex. Minitest — réduction" required></label>
+      </div>
+      <fieldset class="chips"><legend>Modules (un ou plusieurs)</legend>${MODULES.map((m) => `<label class="chip"><input type="checkbox" name="module" value="${m.id}"><span>${m.num}. ${e(m.titre)}</span></label>`).join('')}</fieldset>
+      <p class="muted small">20 questions réparties également entre les modules choisis, de difficulté croissante dans chaque module.</p>
+      <label class="chip"><input type="checkbox" name="montrer" checked><span>Montrer le résultat (nombre de bonnes réponses) à l'élève après l'envoi</span></label>
+      <p class="form-error" id="errMt"></p>
+      <button class="btn btn-primary btn-lg">📝 Mettre le groupe en mode minitest</button>` : `<p class="mode-local">${S.LOCAL ? 'Mode local : un groupe apparaît ici dès qu\'un élève a utilisé l\'application sur cet appareil.' : 'Crée d\'abord un groupe (onglet 🏫 Mes groupes).'}</p>`}
+    </form>
+    <div class="card"><h2>Mes minitests</h2>
+      ${liste.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Minitest</th><th>Groupe</th><th>Modules</th><th>État</th><th>Remis</th><th>Moyenne</th><th></th></tr></thead><tbody>
+      ${liste.map((m) => { const rem = T.remises.filter((r) => r.minitest === m.id); const nb = elevesDuGroupe(m.groupe).length; const moy = rem.length ? Math.round(rem.reduce((s, r) => s + r.score, 0) / rem.length) : null;
+        return `<tr class="${m.actif ? 'mt-actif' : ''}"><td><b>${e(m.titre)}</b><br><span class="muted small">${fmtDate(m.lanceLe)}</span></td><td>${e(nomGroupe(m.groupe))}</td>
+          <td class="small">${NOMS_MODULES(m.modules).map(e).join('<br>')}</td>
+          <td>${m.actif ? '<span class="tag mid">🔒 En cours</span>' : `<span class="tag">Terminé</span><br><span class="muted small">${fmtDate(m.termineLe)}</span>`}</td>
+          <td>${rem.length}${nb ? ` / ${Math.max(nb, rem.length)}` : ''}</td><td>${moy === null ? '—' : `<span class="rate ${tauxClasse(moy)}">${moy} %</span>`}</td>
+          <td class="actions-cell"><button class="btn btn-sm btn-primary" data-voir="${e(m.id)}">Résultats</button>${m.actif ? `<button class="btn btn-sm btn-accent" data-terminer="${e(m.id)}">Terminer</button>` : ''}<button class="btn btn-sm btn-ghost danger" data-suppr-mt="${e(m.id)}">Supprimer</button></td></tr>`; }).join('')}
+      </tbody></table></div>` : '<p class="muted">Aucun minitest pour l\'instant.</p>'}
+      <p class="muted small">« Supprimer » retire le minitest, ses remises et les réponses des élèves à ce minitest. Pense à exporter le CSV avant.</p>
+    </div>
+    <div id="mtDetail"></div>`;
+  const f = corps.querySelector('#fMt');
+  if (f.groupe) f.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(f);
+    const d = { groupe: fd.get('groupe'), titre: String(fd.get('titre') || '').trim(), modules: fd.getAll('module'), montrerResultat: !!fd.get('montrer') };
+    if (!d.modules.length) { f.querySelector('#errMt').textContent = 'Choisis au moins un module.'; return; }
+    const b = f.querySelector('button.btn-primary'); b.disabled = true;
+    try { await actionMinitest('startMinitest', d); toast(`Minitest lancé : le groupe ${nomGroupe(d.groupe)} est en mode minitest.`, 'ok', 5000); charger(); }
+    catch (err) { f.querySelector('#errMt').textContent = err.message; b.disabled = false; }
+  });
+  corps.querySelectorAll('[data-voir]').forEach((b) => { b.onclick = () => { T.mtOuvert = b.dataset.voir; detailMinitest(b.dataset.voir); }; });
+  corps.querySelectorAll('[data-terminer]').forEach((b) => deuxClics(b, async () => { await actionMinitest('stopMinitest', { id: b.dataset.terminer }); toast('Minitest terminé : le groupe retrouve l\'application.', 'ok', 4000); charger(); }, 'Rendre l\'accès au groupe?'));
+  corps.querySelectorAll('[data-suppr-mt]').forEach((b) => deuxClics(b, async () => { await actionMinitest('deleteMinitest', { id: b.dataset.supprMt }); if (T.mtOuvert === b.dataset.supprMt) T.mtOuvert = null; toast('Minitest supprimé.', 'ok'); charger(); }, 'Supprimer vraiment?'));
+  if (T.mtOuvert && T.minitests.some((m) => m.id === T.mtOuvert)) detailMinitest(T.mtOuvert, false);
+}
+
+function detailMinitest(id, defiler = true) {
+  const box = document.getElementById('mtDetail');
+  const m = T.minitests.find((x) => x.id === id); if (!m) return;
+  const rem = T.remises.filter((r) => r.minitest === id).sort((a, b) => a.code.localeCompare(b.code));
+  const lignes = T.lignesMt.filter((a) => a.minitest === id);
+  const pasRemis = elevesDuGroupe(m.groupe).filter((c) => !rem.some((r) => r.code === c));
+  const scores = rem.map((r) => r.score).sort((a, b) => a - b);
+  const moy = scores.length ? Math.round(scores.reduce((s, x) => s + x, 0) / scores.length) : 0;
+  const med = scores.length ? scores[Math.floor((scores.length - 1) / 2)] : 0;
+  const parModuleEleve = (code, mod) => { const l = lignes.filter((a) => a.code === code && a.module === mod); return l.length ? pct(l.filter((a) => a.resultat > 0).length, l.length) : null; };
+  const themes = {};
+  lignes.forEach((a) => { const k = `${a.module}/${a.theme}`; const t = themes[k] = themes[k] || { n: 0, ok: 0 }; t.n++; if (a.resultat > 0) t.ok++; });
+  box.innerHTML = `<div class="card detail">
+    <div class="card-head"><h2>📝 ${e(m.titre)} — ${e(nomGroupe(m.groupe))}</h2><div class="actions-cell"><button class="btn btn-ghost btn-sm" id="mtCsv">⬇ CSV</button><button class="btn btn-ghost btn-sm" id="mtFermer">Fermer</button></div></div>
+    <p class="muted small">${NOMS_MODULES(m.modules).map(e).join(' · ')} · lancé le ${fmtDate(m.lanceLe)}${m.actif ? ' · <b>en cours</b> (clique ↻ Actualiser pour voir les nouvelles remises)' : ` · terminé le ${fmtDate(m.termineLe)}`}</p>
+    <div class="kpis">
+      <div class="kpi big"><b>${rem.length}</b><span>minitests remis</span></div>
+      <div class="kpi big"><b>${rem.length ? moy + ' %' : '—'}</b><span>moyenne</span></div>
+      <div class="kpi big"><b>${rem.length ? med + ' %' : '—'}</b><span>médiane</span></div>
+      <div class="kpi big"><b>${pasRemis.length}</b><span>pas encore remis</span></div>
+    </div>
+    ${pasRemis.length ? `<p class="${m.actif ? 'mode-local' : 'muted small'}">${m.actif ? '⏳ Pas encore remis' : 'Non remis'} : ${pasRemis.map((c) => e(ini(c))).join(', ')} <span class="muted small">(élèves déjà connus de l'application dans ce groupe)</span></p>` : ''}
+    ${rem.length ? `<div class="tbl-wrap"><table class="tbl students"><thead><tr><th>Élève</th><th>Résultat</th>${m.modules.map((x) => `<th>M${MODULE_BY_ID[x]?.num}</th>`).join('')}<th>Remis le</th></tr></thead><tbody>
+      ${rem.map((r) => `<tr class="clickable" data-code="${e(r.code)}"><td><b>${e(ini(r.code))}</b></td><td><span class="rate ${tauxClasse(r.score)}">${r.ok} / ${r.n} · ${r.score} %</span></td>
+        ${m.modules.map((x) => { const v = parModuleEleve(r.code, x); return v === null ? '<td class="muted">—</td>' : `<td class="heat" style="--r:${v}">${v} %</td>`; }).join('')}<td class="muted">${fmtDate(r.date)}</td></tr>`).join('')}
+      </tbody></table></div><p class="muted small">Clique sur un élève pour voir ses réponses.</p>` : '<p class="muted">Aucun minitest remis pour l\'instant.</p>'}
+    <div id="mtEleve"></div>
+    ${Object.keys(themes).length ? `<div class="t-grid"><div><h3>Réussite par thème (groupe)</h3><ul class="hard">${Object.entries(themes).sort((a, b) => a[1].ok / a[1].n - b[1].ok / b[1].n).map(([k, t]) => { const r = pct(t.ok, t.n); return `<li><span>${e(etiquetteTheme(k))} <span class="muted small">(${t.n})</span></span><span class="mini-bar"><span style="width:${r}%"></span></span><b>${r} %</b></li>`; }).join('')}</ul></div>
+      <div><h3>💡 Erreurs fréquentes</h3>${erreursHtml(erreursFrequentes(lignes))}</div></div>` : ''}
+  </div>`;
+  box.querySelector('#mtFermer').onclick = () => { T.mtOuvert = null; box.innerHTML = ''; };
+  box.querySelector('#mtCsv').onclick = () => {
+    const res = { 0: 'Échec', 1: 'Réussi' };
+    telecharger(`minitest-${String(m.titre).replace(/[^\w-]+/g, '-').slice(0, 30)}-${jour()}.csv`, [
+      ['Élève (code)', 'Bonnes réponses', 'Questions', 'Résultat (%)', ...m.modules.map((x) => `M${MODULE_BY_ID[x]?.num} (%)`), 'Remis le'],
+      ...rem.map((r) => [r.code, r.ok, r.n, r.score, ...m.modules.map((x) => parModuleEleve(r.code, x) ?? ''), fmtDate(r.date)]),
+      ...pasRemis.map((c) => [c, '', '', 'non remis']),
+      [], ['Détail des réponses'], ['Élève (code)', 'Module', 'Thème', 'Question', 'Réponse de l\'élève', 'Réponse attendue', 'Résultat', 'Erreur diagnostiquée'],
+      ...lignes.map((a) => [a.code, `M${MODULE_BY_ID[a.module]?.num || ''}`, themeLabel(a.module, a.theme), String(a.question).replace(/^'/, ''), String(a.reponse).replace(/^'/, ''), String(a.attendu).replace(/^'/, ''), res[a.resultat > 0 ? 1 : 0], a.erreur && ERREURS[a.erreur] ? ERREURS[a.erreur].nom : '']),
+    ]);
+  };
+  box.querySelectorAll('tr[data-code]').forEach((tr) => { tr.onclick = () => {
+    const l = lignes.filter((a) => a.code === tr.dataset.code);
+    const zone = box.querySelector('#mtEleve');
+    zone.innerHTML = `<h3>Réponses de ${e(ini(tr.dataset.code))}</h3><div class="tbl-wrap tall"><table class="tbl small"><thead><tr><th>#</th><th>Thème</th><th>Question</th><th>Réponse</th><th>Attendu</th><th></th></tr></thead><tbody>
+      ${l.map((a, i) => `<tr><td>${i + 1}</td><td>${e(etiquetteTheme(`${a.module}/${a.theme}`))}</td><td>${e(a.question)}</td><td>${e(a.reponse)}</td><td>${e(a.attendu)}</td><td>${a.resultat > 0 ? '✓' : '✕'}</td></tr>`).join('')}
+      </tbody></table></div>`;
+    zone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }; });
+  if (defiler) box.scrollIntoView({ behavior: 'smooth' });
 }
 
 /* ---------- 🏫 Mes groupes ---------- */

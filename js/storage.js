@@ -231,6 +231,78 @@ export async function pousserProgression(code) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Minitest : groupe en mode minitest (accès limité jusqu'à l'envoi)    */
+/* ------------------------------------------------------------------ */
+export const CLE_MINITESTS_LOCAL = 'alg:minitests-local'; // mode local : écrit par l'espace enseignant du même appareil
+/**
+ * Minitest à faire pour cet élève, ou null. Le dernier état connu est gardé (hors ligne, le groupe reste verrouillé).
+ * Un minitest déjà envoyé (ou en attente d'envoi) par l'élève n'est jamais renvoyé.
+ */
+export async function chargerMinitest(code) {
+  const cle = 'alg:minitest:' + code;
+  const remis = (mt) => mt && (store.get('alg:minitest-remis:' + code, []).includes(mt.id));
+  if (LOCAL) {
+    const c = decouperCode(code);
+    const tout = store.get(CLE_MINITESTS_LOCAL, { minitests: [], remises: [] });
+    const mt = (tout.minitests || []).find((m) => m.actif && m.groupe === c.groupe) || null;
+    return mt && !remis(mt) && !(tout.remises || []).some((r) => r.minitest === mt.id && r.code === code) ? mt : null;
+  }
+  try {
+    const rep = await api('getMinitest', { code, token: jeton(code) }, 10000);
+    store.set(cle, rep.minitest || null);
+  } catch (e) {
+    if (e.serveur && /expir/i.test(e.message)) store.set('alg:relogin:' + code, true);
+  }
+  const mt = store.get(cle, null);
+  return mt && !remis(mt) ? mt : null;
+}
+export const minitestEnCache = (code) => { const mt = store.get('alg:minitest:' + code, null); return mt && !store.get('alg:minitest-remis:' + code, []).includes(mt.id) ? mt : null; };
+
+/** Réponses en cours (gardées sur l'appareil jusqu'à l'envoi). */
+export const reponsesMinitest = (code, id) => store.get(`alg:minitest-rep:${code}:${id}`, {});
+export const sauverReponsesMinitest = (code, id, rep) => store.set(`alg:minitest-rep:${code}:${id}`, rep);
+
+/**
+ * Envoi du minitest. L'élève retrouve l'application dès que l'envoi est enregistré sur l'appareil;
+ * s'il n'y a pas de réseau, l'envoi part automatiquement au retour de la connexion.
+ */
+export function remettreMinitest(code, envoi) {
+  store.set('alg:minitest-remis:' + code, [...new Set([...store.get('alg:minitest-remis:' + code, []), envoi.minitest])].slice(-30));
+  store.del(`alg:minitest-rep:${code}:${envoi.minitest}`);
+  if (LOCAL) {
+    const tout = store.get(CLE_MINITESTS_LOCAL, { minitests: [], remises: [] });
+    tout.remises = (tout.remises || []).filter((r) => !(r.minitest === envoi.minitest && r.code === code));
+    tout.remises.push({ minitest: envoi.minitest, code, groupe: (decouperCode(code) || {}).groupe, date: new Date().toISOString(), ok: envoi.tentatives.filter((t) => t.resultat > 0).length, score: envoi.score, n: envoi.n });
+    store.set(CLE_MINITESTS_LOCAL, tout);
+    envoi.tentatives.forEach((a) => enregistrerTentative(code, a));
+    return Promise.resolve(true);
+  }
+  const f = store.get('alg:minitest-envois', []).filter((x) => !(x.code === code && x.minitest === envoi.minitest));
+  f.push({ code, ...envoi });
+  store.set('alg:minitest-envois', f);
+  return envoyerMinitests();
+}
+export const minitestsEnAttente = () => store.get('alg:minitest-envois', []).length;
+/** Envoie les minitests en attente. Renvoie true si tout est parti. */
+export async function envoyerMinitests() {
+  if (LOCAL) return true;
+  for (const e of store.get('alg:minitest-envois', [])) {
+    try {
+      await api('submitMinitest', { code: e.code, token: jeton(e.code), minitest: e.minitest, tentatives: e.tentatives }, 25000);
+      store.set('alg:minitest-envois', store.get('alg:minitest-envois', []).filter((x) => !(x.code === e.code && x.minitest === e.minitest)));
+    } catch (err) {
+      if (err.serveur && /expir/i.test(err.message)) store.set('alg:relogin:' + e.code, true);
+      else if (err.serveur) { // refusé pour de bon (minitest supprimé…) : on ne réessaie pas indéfiniment
+        store.set('alg:minitest-envois', store.get('alg:minitest-envois', []).filter((x) => !(x.code === e.code && x.minitest === e.minitest)));
+      }
+    }
+  }
+  notifier();
+  return !minitestsEnAttente();
+}
+if (typeof window !== 'undefined') window.addEventListener('online', () => setTimeout(envoyerMinitests, 500));
+
+/* ------------------------------------------------------------------ */
 /* Tentatives : file d'envoi (mode Sheets) ou journal détaillé (mode local) */
 /* ------------------------------------------------------------------ */
 export function enregistrerTentative(code, att) {
@@ -284,7 +356,7 @@ function notifier(enCours = false) { const st = etatSync(enCours); abonnes.forEa
 export function etatSync(enCours = false) {
   if (LOCAL) return { mode: 'local' };
   const code = sessionOnglet();
-  return { mode: 'cloud', attente: enAttente(), enCours, relogin: code ? !!store.get('alg:relogin:' + code, false) : false, enLigne: navigator.onLine };
+  return { mode: 'cloud', attente: enAttente() + minitestsEnAttente(), enCours, relogin: code ? !!store.get('alg:relogin:' + code, false) : false, enLigne: navigator.onLine };
 }
 
 /* Mode local : toutes les tentatives de l'appareil (pour l'espace enseignant) */

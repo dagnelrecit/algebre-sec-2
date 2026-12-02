@@ -11,11 +11,12 @@ import * as store from './storage.js';
 import * as B from './badges.js';
 import { surveillerMisesAJour } from './maj.js';
 import * as FB from './feedback.js';
+import { questionsMinitest, nomsModules } from './minitest.js';
 
 const LOCAL = store.LOCAL;
 
 const app = document.getElementById('app');
-const state = { view: null, series: null, q: null, sessionAttempts: [], eleve: null, profil: null, etapeNip: null };
+const state = { view: null, series: null, q: null, sessionAttempts: [], eleve: null, profil: null, etapeNip: null, minitest: null, mt: null };
 
 /* ================================================================== */
 /* Statistiques à partir de l'historique                               */
@@ -44,10 +45,12 @@ const statsEleve = () => store.statsProfil(state.profil || store.profilVide());
 /* Navigation                                                          */
 /* ================================================================== */
 function go(view, params = {}) {
+  // Groupe en mode minitest : seul le minitest est accessible jusqu'à l'envoi
+  if (state.minitest && !['minitest', 'login', 'minitestFin'].includes(view)) view = 'minitest';
   state.view = view;
   document.body.dataset.view = view;
   app.innerHTML = '';
-  const views = { login: viewLogin, home: viewHome, setup: viewSetup, drill: viewDrill, summary: viewSummary, dashboard: viewDashboard };
+  const views = { login: viewLogin, home: viewHome, setup: viewSetup, drill: viewDrill, summary: viewSummary, dashboard: viewDashboard, minitest: viewMinitest, minitestFin: viewMinitestFin };
   views[view](params);
   renderMath(app);
   updateHeader();
@@ -71,13 +74,16 @@ function updateHeader() {
     document.getElementById('pastilleNiveau').title = `${niv.xp} XP — prochain niveau à ${niv.haut} XP`;
   } else { badge.hidden = true; nav.hidden = true; }
   document.getElementById('enteteStats').hidden = badge.hidden;
+  const verrou = !!state.minitest;
+  document.getElementById('navHome').hidden = verrou;
+  document.getElementById('navDash').hidden = verrou;
 }
 
 /* ================================================================== */
 /* Connexion                                                           */
 /* ================================================================== */
 function viewLogin() {
-  state.eleve = null; state.profil = null; state.etapeNip = null; state.series = null; state.sessionAttempts = [];
+  state.eleve = null; state.profil = null; state.etapeNip = null; state.series = null; state.sessionAttempts = []; state.minitest = null; state.mt = null;
   store.sessionOnglet(null);
   if (store.hubObligatoire()) { location.replace(store.HUB); return; }
   const codes = store.codesRecents();
@@ -203,7 +209,11 @@ function reussir(code, progressionServeur) {
   const rattrapage = rattraperRecompenses(state.profil);
   store.sauverProfil(code, state.profil);
   if (LOCAL || (!rattrapage.xp && !rattrapage.badges.length && JSON.stringify(fusion) === JSON.stringify(progressionServeur))) store.store.del('alg:sale:' + code);
-  go('home');
+  // Minitest : dernier état connu sur l'appareil tout de suite, puis vérification auprès du serveur
+  const enCache = store.minitestEnCache(code);
+  if (enCache) entrerMinitest(enCache); else go('home');
+  verifierMinitest();
+  store.envoyerMinitests();
   store.planifierEnvoi(300);
   if (rattrapage.xp) setTimeout(() => toast(`<span class="toast-icone">⭐</span> +${rattrapage.xp} XP pour tes exercices déjà faits!`, 'trophee', 4000, true), 300);
   if (rattrapage.badges.length) setTimeout(() => annoncerBadges(rattrapage.badges, false), 900);
@@ -759,6 +769,195 @@ function viewDashboard() {
   document.getElementById('back').onclick = () => go('home');
 }
 
+
+/* ================================================================== */
+/* Minitest (lancé par l'enseignant pour le groupe)                    */
+/* ================================================================== */
+let minuterieMinitest = null;
+/** Demande au serveur si un minitest est en cours pour ce groupe (au démarrage, puis chaque minute). */
+async function verifierMinitest() {
+  clearTimeout(minuterieMinitest);
+  if (!state.eleve) return;
+  const code = state.eleve.code;
+  const mt = await store.chargerMinitest(code);
+  if (!state.eleve || state.eleve.code !== code) return;
+  if (mt && (!state.minitest || state.minitest.id !== mt.id)) {
+    if (state.view === 'drill' || state.view === 'setup') { terminerSerie(); store.viderFile(); }
+    entrerMinitest(mt);
+    toast('📝 Ton enseignant·e a lancé un minitest.', 'info', 4000);
+  } else if (!mt && state.minitest && !store.minitestEnCache(code)) {
+    // L'enseignant a terminé le minitest : on envoie ce que l'élève a déjà répondu, puis on rend l'accès
+    const rep = store.reponsesMinitest(code, state.minitest.id);
+    if (state.mt && Object.keys(rep).length) await envoyerMinitest(true);
+    else { state.minitest = null; state.mt = null; go('home'); toast('Le minitest est terminé : tu retrouves l\'application.', 'info', 4000); }
+  }
+  minuterieMinitest = setTimeout(verifierMinitest, 60000);
+}
+
+function entrerMinitest(mt) {
+  state.minitest = mt;
+  let questions;
+  try { questions = questionsMinitest(mt, state.eleve.code); } catch (e) { console.warn(e); questions = []; }
+  state.mt = { questions, reponses: store.reponsesMinitest(state.eleve.code, mt.id), index: 0, revue: false, envoi: false };
+  const premiere = questions.findIndex((_, i) => !repondu(i));
+  state.mt.index = premiere < 0 ? 0 : premiere;
+  go('minitest');
+}
+const repondu = (i) => { const r = state.mt.reponses[i]; return r !== undefined && r !== null && r !== '' && !(Array.isArray(r) && !r.length); };
+function sauverReponse(i, valeur) {
+  state.mt.reponses[i] = valeur;
+  store.sauverReponsesMinitest(state.eleve.code, state.minitest.id, state.mt.reponses);
+  const pastille = app.querySelector(`.mt-pal [data-i="${i}"]`);
+  if (pastille) pastille.classList.toggle('fait', repondu(i));
+  const compte = app.querySelector('#mtCompte'); if (compte) compte.textContent = state.mt.questions.filter((_, k) => repondu(k)).length;
+}
+
+function viewMinitest() {
+  const mt = state.minitest, M = state.mt;
+  if (!M || !M.questions.length) { app.appendChild(h('div', { class: 'card' }, '<p class="form-error">Impossible de préparer le minitest. Recharge la page.</p>')); return; }
+  const n = M.questions.length, nbRep = M.questions.filter((_, i) => repondu(i)).length;
+  const tete = `<div class="card mt-tete">
+      <div><p class="eyebrow">📝 Minitest</p><h1>${escapeHtml(mt.titre || 'Minitest')}</h1>
+        <p class="muted small">${nomsModules(mt.modules).map(escapeHtml).join(' · ')} — ${n} questions. Une seule réponse par question, sans correction pendant le minitest. Tu peux revenir sur une question avant d'envoyer.</p></div>
+      <div class="mt-compte"><b id="mtCompte">${nbRep}</b><span>/ ${n} répondues</span></div>
+    </div>
+    <nav class="mt-pal" aria-label="Questions du minitest">${M.questions.map((_, i) => `<button type="button" data-i="${i}" class="${repondu(i) ? 'fait' : ''} ${i === M.index && !M.revue ? 'actuelle' : ''}" aria-label="Question ${i + 1}${repondu(i) ? ' (répondue)' : ''}">${i + 1}</button>`).join('')}
+      <button type="button" class="mt-revue-btn ${M.revue ? 'actuelle' : ''}" data-revue="1">Envoyer ✓</button></nav>`;
+  if (M.revue) {
+    const manquantes = M.questions.map((_, i) => i).filter((i) => !repondu(i));
+    app.appendChild(h('section', { class: 'minitest' }, `${tete}
+      <div class="card mt-envoi">
+        <h2>Prêt·e à envoyer ton minitest?</h2>
+        ${manquantes.length ? `<p class="form-error">⚠️ ${manquantes.length} question${manquantes.length > 1 ? 's' : ''} sans réponse : ${manquantes.map((i) => `<button type="button" class="link" data-aller="${i}">${i + 1}</button>`).join(', ')}. Une question sans réponse compte comme une erreur.</p>` : '<p>✅ Tu as répondu à toutes les questions.</p>'}
+        <p class="muted">Après l'envoi, tu ne pourras plus modifier tes réponses et tu retrouveras l'application Algèbre² habituelle.</p>
+        <div class="actions" style="justify-content:flex-start"><button class="btn btn-ghost" id="mtRetour">← Revoir mes réponses</button><button class="btn btn-primary btn-lg" id="mtEnvoyer">Envoyer mon minitest</button></div>
+        <p class="form-error" id="mtErreur"></p>
+      </div>`));
+    app.querySelectorAll('[data-aller]').forEach((b) => { b.onclick = () => { M.revue = false; M.index = Number(b.dataset.aller); go('minitest'); }; });
+    document.getElementById('mtRetour').onclick = () => { M.revue = false; go('minitest'); };
+    const env = document.getElementById('mtEnvoyer');
+    let arme = false;
+    env.onclick = () => {
+      if (!arme && manquantes.length) { arme = true; env.textContent = `Envoyer quand même (${manquantes.length} sans réponse)?`; env.classList.add('arme'); return; }
+      envoyerMinitest(false);
+    };
+  } else {
+    const q = M.questions[M.index];
+    const m = MODULE_BY_ID[q.module];
+    app.appendChild(h('section', { class: 'minitest drill', style: `--mc:${m.couleur}` }, `${tete}
+      <article class="card qcard">
+        <p class="eyebrow">Question ${M.index + 1} / ${n} · Module ${m.num}</p>
+        <p class="qprompt">${inlineMath(q.prompt)}</p>
+        ${q.tex ? `<div class="qtex">${texSpan(q.tex, true)}</div>` : ''}
+        ${q.svg ? `<div class="qfig">${q.svg}</div>` : ''}
+        <div id="answerZone"></div>
+        <p id="mtSaisie" class="form-error" aria-live="polite"></p>
+      </article>
+      <div class="actions spread mt-nav">
+        <button class="btn btn-ghost" id="mtPrec" ${M.index === 0 ? 'disabled' : ''}>← Précédente</button>
+        ${M.index < n - 1 ? '<button class="btn btn-primary" id="mtSuiv">Suivante →</button>' : '<button class="btn btn-primary" id="mtFin">Terminer →</button>'}
+      </div>`));
+    zoneReponseMinitest(q, M.index);
+    const aller = (i) => { if (!validerSaisie()) return; M.index = i; go('minitest'); };
+    document.getElementById('mtPrec').onclick = () => aller(M.index - 1);
+    const suiv = document.getElementById('mtSuiv'); if (suiv) suiv.onclick = () => aller(M.index + 1);
+    const fin = document.getElementById('mtFin'); if (fin) fin.onclick = () => { if (!validerSaisie()) return; M.revue = true; go('minitest'); };
+  }
+  app.querySelectorAll('.mt-pal [data-i]').forEach((b) => { b.onclick = () => { if (!M.revue && !validerSaisie()) return; M.revue = false; M.index = Number(b.dataset.i); go('minitest'); }; });
+  app.querySelector('.mt-pal [data-revue]').onclick = () => { if (!M.revue && !validerSaisie()) return; M.revue = true; go('minitest'); };
+}
+
+/** Une réponse écrite mal formée (illisible) est signalée tout de suite, sans dire si elle est bonne. */
+function validerSaisie() {
+  const M = state.mt, q = M.questions[M.index];
+  const r = M.reponses[M.index];
+  if (q.answerType === 'choice' || q.answerType === 'multi' || r === undefined || r === '') return true;
+  const c = checkAnswer(q, r);
+  if (c.status === 'invalid') { const p = document.getElementById('mtSaisie'); if (p) p.textContent = `✎ ${c.message}. Corrige ton écriture (ou efface-la) avant de changer de question.`; return false; }
+  return true;
+}
+
+function zoneReponseMinitest(q, i) {
+  const zone = document.getElementById('answerZone');
+  const actuelle = state.mt.reponses[i];
+  if (q.answerType === 'choice' || q.answerType === 'multi') {
+    const multi = q.answerType === 'multi';
+    const choisis = new Set(multi ? (actuelle || []) : actuelle === undefined ? [] : [actuelle]);
+    const wrap = h('div', { class: `choices ${multi ? 'multi' : ''}`, role: multi ? 'group' : 'radiogroup' });
+    q.choices.forEach((c, k) => {
+      const b = h('button', { type: 'button', class: `choice ${choisis.has(k) ? 'selected' : ''}`, 'data-i': k, 'aria-pressed': String(choisis.has(k)) }, `<span class="choice-key">${multi ? '' : String.fromCharCode(65 + k)}</span>${c.tex ? texSpan(c.tex) : c.html}`);
+      b.onclick = () => {
+        if (multi) { choisis.has(k) ? choisis.delete(k) : choisis.add(k); sauverReponse(i, [...choisis].sort((x, y) => x - y)); }
+        else { choisis.clear(); choisis.add(k); sauverReponse(i, k); }
+        wrap.querySelectorAll('.choice').forEach((x) => { const on = choisis.has(Number(x.dataset.i)); x.classList.toggle('selected', on); x.setAttribute('aria-pressed', String(on)); });
+      };
+      wrap.appendChild(b);
+    });
+    zone.appendChild(wrap);
+    renderMath(zone);
+    return;
+  }
+  const mode = q.answerType === 'expr' ? 'expr' : q.answerType === 'vars' ? 'vars' : q.answerType === 'number' ? 'number' : 'int';
+  const row = h('div', { class: 'input-row' });
+  row.innerHTML = `${q.variable ? `<span class="input-prefix">${texSpan(`${q.variable} =`)}</span>` : ''}<input id="answer" class="answer-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Écris ta réponse…" aria-label="Ta réponse" autofocus>`;
+  zone.appendChild(row);
+  zone.appendChild(h('div', { class: 'preview', id: 'preview', 'aria-hidden': 'true' }));
+  const input = row.querySelector('input');
+  const touchOnly = isTouch() && store.prefs.get('kbVirtuelSeul', true);
+  if (touchOnly) input.setAttribute('inputmode', 'none');
+  else if (mode === 'number' || mode === 'int') input.setAttribute('inputmode', 'decimal');
+  zone.appendChild(buildKeyboard(input, { vars: q.keys && q.keys.length ? q.keys : (mode === 'expr' ? ['x'] : []), mode, onEnter: () => document.getElementById('mtSuiv')?.click() }));
+  input.value = actuelle || '';
+  updatePreview(input.value, mode);
+  input.addEventListener('input', () => { updatePreview(input.value, mode); sauverReponse(i, input.value.trim()); const p = document.getElementById('mtSaisie'); if (p) p.textContent = ''; });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); (document.getElementById('mtSuiv') || document.getElementById('mtFin'))?.click(); } });
+  renderMath(zone);
+  setTimeout(() => { if (!isTouch()) input.focus(); }, 30);
+}
+
+/** Correction et envoi. auto = l'enseignant a terminé le minitest avant l'envoi de l'élève. */
+async function envoyerMinitest(auto) {
+  const mt = state.minitest, M = state.mt, code = state.eleve.code;
+  if (!mt || !M || M.envoi) return;
+  M.envoi = true;
+  const serie = store.uid();
+  const tentatives = M.questions.map((q, i) => {
+    const rep = M.reponses[i];
+    const vide = !repondu(i);
+    let correct = false, diag = null;
+    if (!vide) {
+      try { correct = checkAnswer(q, rep).status === 'correct'; } catch (e) { correct = false; }
+      if (!correct) diag = FB.diagnostiquer(q, rep);
+    }
+    return {
+      id: store.uid(), date: new Date().toISOString(), module: q.module, theme: q.theme, themeLabel: q.themeLabel,
+      niveau: q.module === 'm5' ? q.theme : q.difficulty, question: questionText(q), reponse: vide ? '(sans réponse)' : answerToText(q, rep).slice(0, 200),
+      attendu: expectedText(q).slice(0, 200), resultat: correct ? 1 : 0, essais: 1, temps: 0, serie, mode: 'minitest', erreur: diag ? diag.code : '', minitest: mt.id,
+    };
+  });
+  const bonnes = tentatives.filter((a) => a.resultat).length;
+  const envoye = await store.remettreMinitest(code, { minitest: mt.id, tentatives, score: Math.round((100 * bonnes) / tentatives.length), n: tentatives.length });
+  state.mt = { fini: true, bonnes, n: tentatives.length, envoye, montrer: mt.montrerResultat !== false, titre: mt.titre, auto };
+  state.minitest = null;
+  go('minitestFin');
+  B.confettis();
+}
+
+function viewMinitestFin() {
+  const R = state.mt || {};
+  app.appendChild(h('section', { class: 'summary' }, `
+    <div class="card summary-card mt-fin">
+      ${R.montrer ? `<div class="score-ring" style="--p:${Math.round((100 * R.bonnes) / R.n)}"><span>${R.bonnes}<small>/${R.n}</small></span></div>` : '<div class="mt-fin-ico" aria-hidden="true">📨</div>'}
+      <div>
+        <h1>${R.auto ? 'Le minitest est terminé' : 'Minitest envoyé!'}</h1>
+        <p>${R.auto ? 'Ton enseignant·e a terminé le minitest : tes réponses ont été envoyées.' : `Bravo d'avoir terminé « ${escapeHtml(R.titre || 'Minitest')} ».`} ${R.montrer ? `Tu as <b>${R.bonnes} bonne${R.bonnes > 1 ? 's' : ''} réponse${R.bonnes > 1 ? 's' : ''} sur ${R.n}</b>.` : 'Ton enseignant·e te donnera ton résultat.'}</p>
+        ${R.envoye ? '<p class="tag ok">☁️ Tes réponses sont bien reçues.</p>' : '<p class="note-interrompue">⏳ Pas de connexion pour l\'instant : tes réponses sont gardées sur cet appareil et partiront automatiquement au retour du réseau. Reste sur cet appareil.</p>'}
+        <div class="actions" style="justify-content:flex-start"><button class="btn btn-primary btn-lg" id="mtAccueil">Retour à Algèbre² →</button></div>
+      </div>
+    </div>`));
+  document.getElementById('mtAccueil').onclick = () => { state.mt = null; go('home'); };
+}
+
 /* ================================================================== */
 /* Démarrage                                                           */
 /* ================================================================== */
@@ -767,7 +966,8 @@ function initChrome() {
   document.getElementById('appSub').textContent = CONFIG.SOUS_TITRE;
   store.initApparence(document.getElementById('btnTheme'), document.getElementById('btnLecture'));
   document.getElementById('navDash').onclick = () => go('dashboard');
-  document.getElementById('navHome').onclick = () => go('home');
+  document.getElementById('navHome').onclick = () => { go('home'); verifierMinitest(); };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.eleve) verifierMinitest(); });
   document.getElementById('navLogout').onclick = () => {
     if (state.view === 'drill' && !window.confirm('Changer d\'élève? La série en cours sera interrompue.')) return;
     store.viderFile();
