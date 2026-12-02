@@ -375,7 +375,7 @@ async function actionMinitest(action, data) {
   c.minitests = c.minitests || []; c.remises = c.remises || [];
   if (action === 'startMinitest') {
     if (c.minitests.some((m) => m.actif && m.groupe === data.groupe)) throw new Error('Ce groupe a déjà un minitest en cours : termine-le d\'abord.');
-    c.minitests.push({ id: 't' + Math.random().toString(36).slice(2, 14), proprietaire: 'admin', groupe: data.groupe, titre: data.titre || 'Minitest', modules: data.modules, n: 20, actif: true, montrerResultat: data.montrerResultat, lanceLe: new Date().toISOString(), termineLe: '' });
+    c.minitests.push({ id: 't' + Math.random().toString(36).slice(2, 14), proprietaire: 'admin', groupe: data.groupe, titre: data.titre || 'Minitest', modules: data.modules, n: [10, 15, 20].includes(Number(data.n)) ? Number(data.n) : 20, actif: true, montrerResultat: data.montrerResultat, lanceLe: new Date().toISOString(), termineLe: '' });
   } else if (action === 'stopMinitest') {
     const m = c.minitests.find((x) => x.id === data.id); if (m) { m.actif = false; m.termineLe = new Date().toISOString(); }
   } else if (action === 'deleteMinitest') {
@@ -395,13 +395,14 @@ function ongletMinitests() {
   corps.innerHTML = `
     <form class="card form-minitest" id="fMt">
       <h2>Lancer un minitest</h2>
-      <p class="muted small">Le groupe passe en <b>mode minitest</b> : en entrant dans l'application, ses élèves ne voient que le minitest (20 questions pigées dans les modules choisis, une version différente par élève, sans correction pendant le test). Dès qu'un élève envoie son minitest, il retrouve l'application habituelle. « Terminer le minitest » rend l'accès à tout le groupe (les réponses déjà écrites sont alors envoyées).</p>
+      <p class="muted small">Le groupe passe en <b>mode minitest</b> : en entrant dans l'application, ses élèves ne voient que le minitest (10, 15 ou 20 questions pigées dans les modules choisis, une version différente par élève, sans correction pendant le test). Dès qu'un élève envoie son minitest, il retrouve l'application habituelle. « Terminer le minitest » rend l'accès à tout le groupe (les réponses déjà écrites sont alors envoyées).</p>
       ${groupes.length ? `<div class="field-row">
         <label class="field"><span>Groupe</span><select name="groupe">${groupes.map((g) => `<option value="${e(g)}" ${enCours.some((m) => m.groupe === g) ? 'disabled' : ''}>${e(nomGroupe(g))}${enCours.some((m) => m.groupe === g) ? ' (minitest en cours)' : ''}</option>`).join('')}</select></label>
         <label class="field"><span>Titre (vu par les élèves)</span><input name="titre" maxlength="60" placeholder="ex. Minitest — réduction" required></label>
       </div>
       <fieldset class="chips"><legend>Modules (un ou plusieurs)</legend>${MODULES.map((m) => `<label class="chip"><input type="checkbox" name="module" value="${m.id}"><span>${m.num}. ${e(m.titre)}</span></label>`).join('')}</fieldset>
-      <p class="muted small">20 questions réparties également entre les modules choisis, de difficulté croissante dans chaque module.</p>
+      <fieldset class="chips"><legend>Nombre de questions</legend>${[10, 15, 20].map((n) => `<label class="chip"><input type="radio" name="n" value="${n}" ${n === 20 ? 'checked' : ''}><span>${n}</span></label>`).join('')}</fieldset>
+      <p class="muted small">Les questions sont réparties également entre les modules choisis, de difficulté croissante dans chaque module.</p>
       <label class="chip"><input type="checkbox" name="montrer" checked><span>Montrer le résultat (nombre de bonnes réponses) à l'élève après l'envoi</span></label>
       <p class="form-error" id="errMt"></p>
       <button class="btn btn-primary btn-lg">📝 Mettre le groupe en mode minitest</button>` : `<p class="mode-local">${S.LOCAL ? 'Mode local : un groupe apparaît ici dès qu\'un élève a utilisé l\'application sur cet appareil.' : 'Crée d\'abord un groupe (onglet 🏫 Mes groupes).'}</p>`}
@@ -410,7 +411,7 @@ function ongletMinitests() {
       ${liste.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Minitest</th><th>Groupe</th><th>Modules</th><th>État</th><th>Remis</th><th>Moyenne</th><th></th></tr></thead><tbody>
       ${liste.map((m) => { const rem = T.remises.filter((r) => r.minitest === m.id); const nb = elevesDuGroupe(m.groupe).length; const moy = rem.length ? Math.round(rem.reduce((s, r) => s + r.score, 0) / rem.length) : null;
         return `<tr class="${m.actif ? 'mt-actif' : ''}"><td><b>${e(m.titre)}</b><br><span class="muted small">${fmtDate(m.lanceLe)}</span></td><td>${e(nomGroupe(m.groupe))}</td>
-          <td class="small">${NOMS_MODULES(m.modules).map(e).join('<br>')}</td>
+          <td class="small">${NOMS_MODULES(m.modules).map(e).join('<br>')}<br><span class="muted">${m.n || 20} questions</span></td>
           <td>${m.actif ? '<span class="tag mid">🔒 En cours</span>' : `<span class="tag">Terminé</span><br><span class="muted small">${fmtDate(m.termineLe)}</span>`}</td>
           <td>${rem.length}${nb ? ` / ${Math.max(nb, rem.length)}` : ''}</td><td>${moy === null ? '—' : `<span class="rate ${tauxClasse(moy)}">${moy} %</span>`}</td>
           <td class="actions-cell"><button class="btn btn-sm btn-primary" data-voir="${e(m.id)}">Résultats</button>${m.actif ? `<button class="btn btn-sm btn-accent" data-terminer="${e(m.id)}">Terminer</button>` : ''}<button class="btn btn-sm btn-ghost danger" data-suppr-mt="${e(m.id)}">Supprimer</button></td></tr>`; }).join('')}
@@ -422,7 +423,7 @@ function ongletMinitests() {
   if (f.groupe) f.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const fd = new FormData(f);
-    const d = { groupe: fd.get('groupe'), titre: String(fd.get('titre') || '').trim(), modules: fd.getAll('module'), montrerResultat: !!fd.get('montrer') };
+    const d = { groupe: fd.get('groupe'), titre: String(fd.get('titre') || '').trim(), modules: fd.getAll('module'), n: Number(fd.get('n')) || 20, montrerResultat: !!fd.get('montrer') };
     if (!d.modules.length) { f.querySelector('#errMt').textContent = 'Choisis au moins un module.'; return; }
     const b = f.querySelector('button.btn-primary'); b.disabled = true;
     try { await actionMinitest('startMinitest', d); toast(`Minitest lancé : le groupe ${nomGroupe(d.groupe)} est en mode minitest.`, 'ok', 5000); charger(); }
@@ -448,7 +449,7 @@ function detailMinitest(id, defiler = true) {
   lignes.forEach((a) => { const k = `${a.module}/${a.theme}`; const t = themes[k] = themes[k] || { n: 0, ok: 0 }; t.n++; if (a.resultat > 0) t.ok++; });
   box.innerHTML = `<div class="card detail">
     <div class="card-head"><h2>📝 ${e(m.titre)} — ${e(nomGroupe(m.groupe))}</h2><div class="actions-cell"><button class="btn btn-ghost btn-sm" id="mtCsv">⬇ CSV</button><button class="btn btn-ghost btn-sm" id="mtFermer">Fermer</button></div></div>
-    <p class="muted small">${NOMS_MODULES(m.modules).map(e).join(' · ')} · lancé le ${fmtDate(m.lanceLe)}${m.actif ? ' · <b>en cours</b> (clique ↻ Actualiser pour voir les nouvelles remises)' : ` · terminé le ${fmtDate(m.termineLe)}`}</p>
+    <p class="muted small">${NOMS_MODULES(m.modules).map(e).join(' · ')} · ${m.n || 20} questions · lancé le ${fmtDate(m.lanceLe)}${m.actif ? ' · <b>en cours</b> (clique ↻ Actualiser pour voir les nouvelles remises)' : ` · terminé le ${fmtDate(m.termineLe)}`}</p>
     <div class="kpis">
       <div class="kpi big"><b>${rem.length}</b><span>minitests remis</span></div>
       <div class="kpi big"><b>${rem.length ? moy + ' %' : '—'}</b><span>moyenne</span></div>

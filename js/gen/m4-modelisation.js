@@ -13,10 +13,15 @@ const VARS = ['x', 'n', 'a', 'y', 'm', 'p', 't'];
 /** Remplace {a} {b} {c} {d} {v} {w} dans un énoncé de la banque */
 function fill(entry) {
   const nums = shuffle([2, 3, 4, 5, 6, 7, 8, 9]);
-  const fixed = new Set((entry.texte + entry.reponse).replace(/\{[a-z]\}/g, '').match(/\b[a-z]\b/g) || []);
+  const fixed = new Set((entry.texte + entry.reponse).replace(/\{=?[^}]*\}/g, '').match(/\b[a-z]\b/g) || []);
   const vs = shuffle(VARS.filter(v => !fixed.has(v)));
   const map = { a: nums[0], b: nums[1], c: nums[2], d: nums[3], v: vs[0], w: vs[1] };
-  const sub = (s) => s.replace(/\{([abcdvw])\}/g, (_, k) => map[k]);
+  // {=a*b*10} : nombre calculé à partir des paramètres (sert à garantir une division exacte, sans fraction)
+  const calcul = (expr) => expr.replace(/\s/g, '').split(/(?=[+-])/).reduce((s, terme) => {
+    const signe = terme.startsWith('-') ? -1 : 1;
+    return s + signe * terme.replace(/^[+-]/, '').split('*').reduce((p, f) => p * (/^[a-d]$/.test(f) ? map[f] : Number(f)), 1);
+  }, 0);
+  const sub = (s) => s.replace(/\{=([a-d0-9*+\- ]+)\}/g, (_, e) => String(calcul(e))).replace(/\{([abcdvw])\}/g, (_, k) => map[k]);
   return { texte: sub(entry.texte), reponse: sub(entry.reponse) };
 }
 

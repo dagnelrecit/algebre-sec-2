@@ -1,5 +1,5 @@
 /**
- * minitest.js — Mini-test de 20 questions lancé par l'enseignant pour un groupe.
+ * minitest.js — Mini-test de 10, 15 ou 20 questions lancé par l'enseignant pour un groupe.
  *  - Les questions sont pigées dans les modules choisis par l'enseignant, réparties également entre eux.
  *  - Le tirage est reproductible (graine = minitest + code de l'élève) : si l'élève recharge la page,
  *    il retrouve exactement les mêmes questions et ses réponses déjà écrites. Chaque élève a sa propre version.
@@ -44,7 +44,7 @@ export function planMinitest(modules, n = NB_QUESTIONS) {
   return plan;
 }
 
-/** Les 20 questions de cet élève pour ce minitest (toujours les mêmes). */
+/** Les questions de cet élève pour ce minitest (toujours les mêmes). */
 export function questionsMinitest(mt, code) {
   return avecGraine(`${mt.id}|${code}`, () => {
     viderSacs();
